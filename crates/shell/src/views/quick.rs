@@ -74,7 +74,7 @@ fn one_click_does_not_cut_the_connection() {
     assert!(click(&st, &other).is_none());
 
     // A password is hidden until somebody wants to see it, and nothing else ever is.
-    assert!(st.masked(Field::WifiPassword) && !st.masked(Field::Search));
+    assert!(st.masked(Field::WifiPassword) && !st.masked(Field::Find));
     st.wifi_show = true;
     assert!(!st.masked(Field::WifiPassword));
 

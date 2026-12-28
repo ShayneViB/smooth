@@ -1,5 +1,5 @@
 //! Settings. Each page is a list of rows; every change applies at once.
-use super::bar::{limit, utc};
+use super::bar::{age_note, limit, utc};
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
@@ -28,11 +28,11 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Apps => (g::APPS, tr("Apps and windows")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Quick => (g::SLIDERS, tr("Quick settings")),
-        Page::Search => (g::SEARCH, tr("Start and search")),
+        Page::Search => (g::APPS, tr("Start")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
-        Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
+        Page::Feeds => (g::GLOBE, tr("Calendar subscriptions")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
     }
@@ -285,7 +285,6 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Disk => tr("Disks"),
         Island::Network => tr("Network"),
         Island::Ai => tr("AI limits"),
-        Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
@@ -507,9 +506,6 @@ fn islands(l: &mut List) {
     if clock && cfg.status.date != DateShows::Off {
         l.toggle(tr("Date below the time"), "", cfg.status.two_lines, |c| c.status.two_lines ^= true);
     }
-    if cfg.weather.town.is_some() {
-        symbol(l, tr("Weather"), Symbol::Weather);
-    }
     symbol(l, tr("Network"), Symbol::Network);
     symbol(l, tr("Sound"), Symbol::Sound);
     if st.battery.is_some() {
@@ -626,14 +622,9 @@ fn tile(l: &mut List, t: Tile, places: Option<(bool, bool)>) {
 fn search(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
-    l.section(tr("Search"));
-    l.pick(tr("Search the web with"), "", picks!(cfg.search.engine, search.engine; "Google" => Engine::Google, "DuckDuckGo" => Engine::DuckDuckGo, "Bing" => Engine::Bing, "Brave" => Engine::Brave));
-    l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
     l.section(tr("Start"));
     l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
-    l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
-    l.section(tr("Good to know"));
-    l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
+    l.toggle(tr("Show all apps"), "", cfg.search.all_apps, |c| c.search.all_apps ^= true);
 }
 
 fn alerts(l: &mut List) {
@@ -645,12 +636,6 @@ fn alerts(l: &mut List) {
     l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
     l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
     l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
-    l.section("T3 Code");
-    l.pick(
-        tr("Agents"),
-        if st.found.t3.is_some() { tr("The pill tells, a click opens the thread") } else { tr("T3 Code is not on this computer") },
-        picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
-    );
     l.section(tr("From other programs"));
     for id in &cfg.alerts.muted {
         let k = id.clone();
@@ -666,7 +651,7 @@ fn keys(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Taken over from Windows"));
-    l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
+    l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B"), cfg.general.win_key, |c| c.general.win_key ^= true);
     l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
     l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
     l.toggle("Win+V", if cfg.feeds.clipboard { tr("What you copied, with pictures and a search") } else { tr("Needs “Remember what I copy”, under Privacy") }, cfg.general.clips_key, |c| {
@@ -674,7 +659,7 @@ fn keys(l: &mut List) {
     });
     l.section(tr("All shortcuts"));
     for (k, t) in [
-        ("Win", tr("Start and search")),
+        ("Win", tr("Start")),
         ("Win + 1…9", tr("Open or switch to an app on the bar")),
         ("Win + Shift + 1…9", tr("New window of that app")),
         ("Win + A", tr("Quick settings")),
@@ -683,7 +668,6 @@ fn keys(l: &mut List) {
         ("Win + V", tr("What you copied")),
         ("Win + Ctrl + V", tr("Sound")),
         ("Alt + Tab", tr("Switch windows")),
-        ("Ctrl + ↵", tr("Open a result as administrator")),
         ("Esc", tr("Close")),
     ] {
         if let Some(q) = l.row(t, "", 190.0) {
@@ -700,15 +684,7 @@ fn ai(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Where the numbers come from"));
-    match st.found.t3 {
-        Some(n) => {
-            let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits"));
-            l.toggle("T3 Code", &sub, cfg.ai.t3, |c| c.ai.t3 ^= true)
-        }
-        None => {
-            l.row("T3 Code", tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
-        }
-    }
+    l.toggle(tr("Orca (local)"), tr("Reads local usage snapshots"), cfg.ai.orca, |c| c.ai.orca ^= true);
     let (now, sub) = match (cfg.ai.claude, st.claude_ready, st.found.claude) {
         (true, true, _) => (Claude::Code, tr("Connected: limits update while you use it")),
         (true, _, true) => (Claude::App, tr("Claude Code also tells when limits start over")),
@@ -731,10 +707,13 @@ fn ai(l: &mut List) {
     }
     l.field(tr("Something else"), tr("A JSON file or an https:// address"), Field::Limits, "C:\\…\\limits.json");
     l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(EXAMPLE.into()));
-    if !st.accounts.is_empty() {
-        l.section(tr("Accounts"));
-        for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
-            let used = p.main(cfg.ai.number, utc(st)).map_or(String::new(), |w| limit(&cfg.ai, w.used));
+    let now = utc(st);
+    let positions = seats(&cfg.ai, &st.accounts, now);
+    if !positions.is_empty() {
+        l.section(tr("Placement"));
+        for (p, seat) in positions {
+            let Some(w) = p.main(cfg.ai.number, now) else { continue };
+            let used = limit(&cfg.ai, w.used) + &age_note(&w, now);
             let sub = if p.maker == p.name { used } else { format!("{}, {used}", p.maker) };
             let to = |s: Seat| -> Change {
                 let id = p.id.clone();
@@ -763,18 +742,7 @@ fn ai(l: &mut List) {
 fn feeds(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
-    l.section(tr("Weather"));
-    match &cfg.weather.town {
-        Some(t) => l.button(&t.name, &t.region, tr("Remove"), Act::Set(Rc::new(|c| c.weather.town = None))),
-        None => {
-            l.field(tr("Town"), tr("Weather comes from Open-Meteo once you choose one"), Field::Town, tr("Search for a town"));
-            for t in st.towns.iter().take(6) {
-                l.button(&t.name, &t.region, tr("Choose"), Act::Town(t.clone()));
-            }
-        }
-    }
-    l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
-    l.section(tr("Calendars"));
+    l.section(tr("Calendar subscriptions"));
     for (i, u) in cfg.feeds.calendars.iter().enumerate() {
         l.button(
             &short_url(u),
@@ -788,8 +756,6 @@ fn feeds(l: &mut List) {
         );
     }
     l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
-    l.section(tr("Accounts"));
-    l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
 }
 
 fn privacy(l: &mut List) {
@@ -800,7 +766,7 @@ fn privacy(l: &mut List) {
     l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
     l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
     l.section(tr("What goes online"));
-    l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+    l.note(tr("Smooth checks GitHub for updates unless disabled. It also reads calendar and usage addresses you add."));
     l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
     l.button(tr("Settings in a file"), tr("For another PC or to be safe. The addresses of your calendars are in it too"), tr("Save…"), Act::KeepSettings);
     l.button(tr("Settings from a file"), tr("Takes the place of what is set now"), tr("Load…"), Act::LoadSettings);

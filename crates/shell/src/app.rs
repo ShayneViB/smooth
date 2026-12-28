@@ -9,9 +9,8 @@ use crate::update::Answer;
 use crate::views::{self, topic};
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
-use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Backing, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Shows, Symbol, Theme, Tile};
+use smooth_core::config::{AppsOn, Backing, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Shows, Symbol, Theme, Tile};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -83,18 +82,13 @@ pub enum Tick {
     Hop,
     Switcher,
     Apps,
-    Files,
-    Towns,
     Rescan,
     /// Switch night light, once the clicks have stopped.
     Night,
     /// Read the batteries of the devices with a ring.
     Devices,
-    Weather,
     Calendars,
-    Github,
     Limits,
-    Agents,
     /// Has somebody else changed the settings file?
     Reread,
     /// Is there a new version?
@@ -139,7 +133,6 @@ const TODOS: &str = "todos.json";
 const OWN: &str = "events.json";
 const STASH: &str = "stash.json";
 const SCREEN: &str = "screen.json";
-const HABITS: &str = "habits.json";
 
 /// What must be written to disk.
 #[derive(Default)]
@@ -149,7 +142,6 @@ pub struct Unsaved {
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
-    pub habits: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -240,9 +232,8 @@ pub struct App {
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
-    used_up: HashMap<(String, String, i64), f32>,
-    /// When T3 Code last wrote something.
-    agents_at: Option<(u64, std::time::SystemTime)>,
+    used_up: usage::Readings,
+    limits_generation: u64,
     /// The app whose message was clicked, and the window that was in front then.
     pub unanswered: Option<(String, isize)>,
     // The pointer and the keyboard.
@@ -367,7 +358,6 @@ impl App {
         st.own = store::load(&file(OWN));
         st.stash = store::load(&file(STASH));
         st.screen = store::load(&file(SCREEN));
-        st.habits = store::load(&file(HABITS));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -409,8 +399,8 @@ impl App {
             writer,
             lister: wins::Lister::default(),
             walls: HashMap::new(),
-            used_up: HashMap::new(),
-            agents_at: None,
+            used_up: usage::Readings::default(),
+            limits_generation: 0,
             unanswered: None,
             hover: None,
             edge: None,
@@ -487,7 +477,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Calendars, Tick::Limits, Tick::Look] {
             a.at(t, now);
         }
         a.look_at_keyboard();
@@ -715,15 +705,8 @@ impl App {
     fn tick(&mut self, t: Tick) {
         match t {
             Tick::Minute => {
-                let was_day = self.st.now.div_euclid(86_400);
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
-                if self.st.now.div_euclid(86_400) != was_day {
-                    self.dirty |= topic::GITHUB;
-                    if !self.st.cfg.feeds.github.is_empty() {
-                        self.later(Tick::Github, 0);
-                    }
-                }
                 self.power();
                 self.look_at_keyboard();
                 self.screen_time();
@@ -836,18 +819,6 @@ impl App {
                     self.after(Tick::Apps, ms);
                 }
             }
-            Tick::Files => {
-                let q = self.st.draft(Field::Search).trim().to_string();
-                if self.st.cfg.search.files && q.chars().count() >= 2 {
-                    jobs::files(&self.link, q);
-                }
-            }
-            Tick::Towns => {
-                let q = self.st.draft(Field::Town).trim().to_string();
-                if q.chars().count() >= 2 {
-                    jobs::towns(&self.link, &q);
-                }
-            }
             Tick::Rescan => {
                 let cmd = match self.panel() {
                     Some(What::Quick(Quick::Wifi)) => net::Cmd::Scan,
@@ -871,12 +842,6 @@ impl App {
                 self.devices.next = Instant::now() + Duration::from_secs(secs);
                 self.look_at_devices();
             }
-            Tick::Weather => {
-                if let Some(t) = &self.st.cfg.weather.town {
-                    jobs::weather(&self.link, t);
-                    self.after(Tick::Weather, 30 * 60_000);
-                }
-            }
             Tick::Calendars => {
                 let urls = self.st.cfg.feeds.calendars.clone();
                 if !urls.is_empty() {
@@ -884,29 +849,10 @@ impl App {
                     self.after(Tick::Calendars, 30 * 60_000);
                 }
             }
-            Tick::Github => {
-                if !self.st.cfg.feeds.github.is_empty() {
-                    jobs::github(&self.link, &self.st.cfg.feeds.github);
-                    // On the bar it is looked at all the time.
-                    let minutes = if self.st.cfg.bar.zone(Island::Github).is_some() { 15 } else { 60 };
-                    self.after(Tick::Github, minutes * 60_000);
-                }
-            }
             Tick::Limits => {
-                jobs::limits(&self.link, &self.st.cfg.ai);
+                self.limits_generation += 1;
+                jobs::limits(&self.link, &self.st.cfg.ai, self.limits_generation);
                 self.after(Tick::Limits, if self.st.cfg.bar.zone(Island::Ai).is_some() { 60_000 } else { 600_000 });
-            }
-            Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
-                let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
-                if now != self.agents_at {
-                    self.agents_at = now;
-                    jobs::agents(&self.link);
-                }
-                self.after(Tick::Agents, self.pause());
-            }
-            Tick::Agents => {
-                (self.agents_at, self.st.agents) = (None, None);
-                self.dirty |= topic::APPS | topic::PILL;
             }
             Tick::Update => {
                 if self.st.cfg.general.updates {
@@ -1016,9 +962,7 @@ impl App {
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
-                for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
-                    self.later(t, 8000);
-                }
+                self.later(Tick::Calendars, 8000);
                 let _ = self.to.net.send(net::Cmd::Refresh);
                 self.device_came(3000);
                 self.power();
@@ -1032,9 +976,6 @@ impl App {
                 if on {
                     self.after(Tick::Display, 1500);
                     self.after(Tick::Look, 0);
-                    if self.st.cfg.alerts.agents != Agents::Off {
-                        self.after(Tick::Agents, 0);
-                    }
                 }
             }
             Ev::Power => {
@@ -1427,8 +1368,7 @@ impl App {
                 st.apps = v;
                 self.mend_pins();
                 self.windows();
-                self.refresh_search();
-                self.dirty |= topic::APPS | topic::SEARCH;
+                self.dirty |= topic::APPS;
             }
             // Whoever writes may not be done yet.
             Msg::DataChanged => self.after(Tick::Reread, 300),
@@ -1450,8 +1390,7 @@ impl App {
                     });
                 }
                 self.windows();
-                self.refresh_search();
-                self.dirty |= topic::APPS | topic::SEARCH | topic::ICONS;
+                self.dirty |= topic::APPS | topic::ICONS;
                 // Its shortcut may go a moment later, so rescan once it has settled.
                 self.apps_changed(2000);
                 self.say(&tr("{} is uninstalled").replace("{}", &name), "");
@@ -1468,46 +1407,20 @@ impl App {
             }
             Msg::Recent(v) => {
                 st.recent = v;
-                self.dirty |= topic::SEARCH;
+                self.dirty |= topic::APPS;
             }
-            Msg::Files(q, v) => {
-                if st.draft(Field::Search).trim() == q {
-                    st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
-                    st.results.extend(v.iter().map(crate::search::file_hit));
-                    crate::search::sort(&mut st.results);
-                    self.dirty |= topic::SEARCH;
-                }
-            }
-            Msg::Weather(turn, _) if !jobs::WEATHER.counts(turn) => {}
-            Msg::Towns(turn, _) if !jobs::TOWNS.counts(turn) => {}
             Msg::Events(turn, _) if !jobs::CALENDARS.counts(turn) => {}
-            Msg::Github(turn, _) if !jobs::GITHUB.counts(turn) => {}
-            Msg::Weather(_, w) => match w {
-                Some(w) => {
-                    st.weather = Some(w);
-                    self.dirty |= topic::WEATHER;
-                }
-                // Perhaps there is no network yet.
-                None => self.later(Tick::Weather, 60_000),
-            },
-            Msg::Towns(_, v) => {
-                st.towns = v;
-                self.dirty |= topic::VIEW;
-            }
             Msg::Events(_, v) => {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
             }
-            Msg::Github(_, v) => {
-                if st.github != v {
-                    st.github = v;
-                    self.dirty |= topic::GITHUB;
+            Msg::Limits(generation, accounts, found) => {
+                if generation != self.limits_generation {
+                    return;
                 }
-            }
-            Msg::Limits(accounts, found) => {
                 if st.found.codex_since != found.codex_since {
                     // A new account's lower usage is not a reset of the previous plan.
-                    self.used_up.retain(|(id, _, _), _| id != "codex");
+                    self.used_up.clear_codex();
                 }
                 if st.accounts != accounts || st.found != found {
                     (st.accounts, st.found) = (accounts, found);
@@ -1534,11 +1447,6 @@ impl App {
                 }
                 self.st.update.stage = Stage::Failed(e);
                 self.dirty |= topic::UPDATE;
-            }
-            Msg::Agents(now) => {
-                if now != st.agents {
-                    self.agents(now);
-                }
             }
             Msg::Wallpaper(small, accent, blurred) => {
                 let other = replace_pictures(&mut st.desktops, small);
@@ -1795,18 +1703,6 @@ impl App {
         self.apps_again = vec![10_000, 4000];
         self.later(Tick::Apps, ms);
     }
-    fn refresh_search(&mut self) {
-        if self.panel() != Some(&What::Start) {
-            return;
-        }
-        let q = self.st.draft(Field::Search).to_string();
-        if q.trim().is_empty() {
-            return;
-        }
-        self.st.results = crate::search::refresh(&self.st, &q, &self.st.results);
-        self.st.selected = self.st.selected.min(self.st.results.len().saturating_sub(1));
-    }
-
     /// Exchange pins that cannot be started for the apps they stand for.
     fn mend_pins(&mut self) {
         let st = &mut self.st;
@@ -2095,7 +1991,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Quick(_) => Island::Status,
+            What::Quick(_) => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -2178,10 +2074,7 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
-                self.st.drafts.insert(Field::Search, TextBox::default());
-                (self.st.results, self.st.selected) = (vec![], 0);
                 self.st.can_hibernate = util::session::can_hibernate();
-                self.set_field(Some(Field::Search));
                 self.refresh_apps();
                 if self.st.cfg.search.recent {
                     jobs::recent(&self.link);
@@ -2227,7 +2120,7 @@ impl App {
             What::Settings(_) => {
                 self.st.drafts.remove(&Field::Find);
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -2374,10 +2267,6 @@ impl App {
         if again || self.told_by_shot(&n.aumid) {
             return;
         }
-        // The agents of T3 Code are told about by `agents`, which knows the thread.
-        if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
-            return;
-        }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
@@ -2511,17 +2400,7 @@ impl App {
     /// Say when a limit is nearly used up, and when it is back.
     fn limits(&mut self) {
         let now = util::now();
-        let seats = usage::seats(&self.st.cfg.ai, &self.st.accounts);
-        let mut news = vec![];
-        for (p, seat) in self.st.accounts.iter().zip(seats) {
-            for w in &p.windows {
-                let is = w.current(now);
-                let was = self.used_up.insert((p.id.clone(), w.label.clone(), w.length), is.used);
-                if let Some(t) = was.and_then(|was| usage::turn(was, is.used)).filter(|_| seat != Seat::Hidden) {
-                    news.push((p.name.clone(), t, is));
-                }
-            }
-        }
+        let news = self.used_up.update(&self.st.cfg.ai, &self.st.accounts, now);
         if self.st.cfg.ai.warn && !self.quiet() {
             for (name, t, w) in news {
                 let what = views::widgets::window_name(&w);
@@ -2535,25 +2414,6 @@ impl App {
                     Turn::Fresh => self.say(&format!("{name}: {}", tr("limit is back")), &what),
                 }
             }
-        }
-    }
-    /// Agents have moved on. What matters most is told, unless the user is looking at T3 Code anyway.
-    fn agents(&mut self, now: Option<Vec<Agent>>) {
-        let was = std::mem::replace(&mut self.st.agents, now);
-        self.dirty |= topic::APPS | topic::PILL;
-        let (Some(was), Some(now)) = (was, &self.st.agents) else { return };
-        let mut news = smooth_core::agents::news(&was, now);
-        news.retain(|a| a.phase.wanted(self.st.cfg.alerts.agents));
-        let Some(a) = news.into_iter().max_by_key(|a| (a.phase.waits(), a.phase == Phase::Failed)).cloned() else { return };
-        let app = self.st.t3().map_or(String::new(), |a| a.id.clone());
-        let looking = !app.is_empty() && self.st.owner.get(&self.st.active) == Some(&app);
-        if looking || self.quiet() {
-            return;
-        }
-        let body = [views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
-        self.say(&a.title, &body);
-        if let Some(t) = &mut self.st.toast {
-            (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id));
         }
     }
     // New versions.
@@ -2696,14 +2556,6 @@ impl App {
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
         }
-        if was.weather.town != now.weather.town {
-            self.st.weather = None;
-            self.st.towns.clear();
-            // What is still on its way is about the town before.
-            jobs::WEATHER.next();
-            jobs::TOWNS.next();
-            self.later(Tick::Weather, 0);
-        }
         if was.feeds.calendars != now.feeds.calendars {
             self.st.events.clear();
             jobs::CALENDARS.next();
@@ -2718,25 +2570,23 @@ impl App {
         if was.status.keyboard != now.status.keyboard {
             self.look_at_keyboard();
         }
-        if was.alerts.agents != now.alerts.agents {
-            self.after(Tick::Agents, 0);
-        }
         if was.ai != now.ai {
+            self.limits_generation += 1;
+            if (was.ai.orca, was.ai.codex) != (now.ai.orca, now.ai.codex) {
+                self.used_up.clear_codex();
+                self.st.accounts.retain(|p| p.id != "codex");
+            }
+            if was.ai.orca != now.ai.orca {
+                self.used_up.clear_orca();
+                self.st.accounts.retain(|p| !p.id.starts_with("orca:"));
+            }
             self.after(Tick::Limits, 0);
         }
         if now.general.updates && !was.general.updates {
             self.look_for_update();
         }
-        if was.feeds.github != now.feeds.github {
-            self.st.github.clear();
-            jobs::GITHUB.next();
-            self.later(Tick::Github, 0);
-        }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps || was.bar.always_show != now.bar.always_show {
             self.windows();
-        }
-        if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
-            crate::search::pins_changed(&mut self.st);
         }
         if now.bar.zone(Island::Disk).is_some() && (was.bar.zone(Island::Disk).is_none() || was.bar.disk != now.bar.disk) {
             self.later(Tick::Stats, 0);
@@ -2790,9 +2640,6 @@ impl App {
         if u.screen {
             ok &= to.save(file(SCREEN), &st.screen).is_ok();
         }
-        if u.habits {
-            ok &= to.save(file(HABITS), &st.habits).is_ok();
-        }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
             self.unsaved = u;
@@ -2808,7 +2655,6 @@ impl App {
             Some(OWN) => u.own = true,
             Some(STASH) => u.stash = true,
             Some(SCREEN) => u.screen = true,
-            Some(HABITS) => u.habits = true,
             _ => return,
         }
         self.after(Tick::Save, 30_000);

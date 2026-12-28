@@ -4,13 +4,11 @@ use crate::state::*;
 use crate::ui::*;
 use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
-use smooth_core::agents::{Agent, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Backing, Config, Island, Layout};
+use smooth_core::config::{Backing, Config, Island, Layout};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
-use smooth_core::feeds::{Sky, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::release::{Note, Release, Version};
@@ -18,7 +16,7 @@ use smooth_core::removal::{Entry, Remove};
 use smooth_core::stash::{Picture, Sort, StashKind};
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::tasks::{Aside, Task};
-use smooth_core::usage::{Plan, Window};
+use smooth_core::usage::orca;
 use smooth_core::{rect, Rect};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -74,6 +72,16 @@ pub fn run(args: &[String]) -> Result<()> {
                 st
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
+        }
+        if name == "bar" {
+            // Show the resting greeting, without any transient pill content.
+            st.code = None;
+            st.track = None;
+            st.events.clear();
+            st.own.clear();
+            if st.wallpaper.is_none() {
+                st.cfg.bar.order.retain(|i| *i != Island::Wallpaper);
+            }
         }
         let Some(list) = pick(&mut st, name) else {
             eprintln!("unknown view: {name}");
@@ -134,12 +142,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
-        "search" => {
-            st.drafts.insert(Field::Search, TextBox::new("no"));
-            st.field = Some(Field::Search);
-            st.results = crate::search::results(st, "no");
-            What::Start
-        }
         "code" => What::Code,
         "update" | "updating" | "updated" | "stuck" => {
             st.update = new_version(name != "updated");
@@ -225,7 +227,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             match name {
                 "tray-bar" => {
-                    for i in [Island::Wallpaper, Island::Github, Island::Ai] {
+                    for i in [Island::Wallpaper, Island::Ai] {
                         st.cfg.bar.put(i, None);
                     }
                     st.tasks.retain(|t| matches!(t.id.as_str(), "Microsoft.Windows.Explorer" | "MSEdge" | "Notes"));
@@ -276,7 +278,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
-        "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
@@ -306,15 +307,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
-                    "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
-                    "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
                     "volume" => st.volume_until = Some(soon),
                     "keyboard" => st.keyboard_until = Some(soon),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}
                 }
-                st.cfg.alerts.agents = Agents::All;
                 if mode != "code" {
                     st.code = None;
                 }
@@ -369,7 +367,7 @@ fn copy(st: &mut State) {
 }
 
 /// The parts of views, each in a file of its own and without the glass, for putting them together elsewhere.
-/// `layers.json` says where everything goes. A view can have a value: `pill-volume:0.4`, `search:timer 10`.
+/// `layers.json` says where everything goes. A view can have a value: `pill-volume:0.4`, `pill-timer:600`.
 fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::HashMap<String, Option<Rc<Bitmap>>>, dir: &std::path::Path, names: &[&String], scale: f32) -> Result<()> {
     let _ = std::fs::create_dir_all(dir);
     let sh = &gfx.shared;
@@ -390,11 +388,6 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             ("switcher", Some(v)) => {
                 st.selected = v as usize;
                 st.switch.truncate(6);
-            }
-            ("search", _) if !value.is_empty() => {
-                st.drafts.insert(Field::Search, TextBox::new(value));
-                st.results = crate::search::results(&st, value);
-                st.selected = 0;
             }
             _ => {}
         }
@@ -478,10 +471,6 @@ fn new_version(newer: bool) -> Update {
     let version = if newer { Version(own.0, own.1 + 1, 0) } else { own };
     let release = Release { version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
     Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
-}
-
-fn agent(title: &str, phase: Phase) -> Agent {
-    Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase }
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
@@ -592,10 +581,8 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, scroll: f32) -> R
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];
+    cfg.bar.order = vec![Island::Wallpaper, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];
     cfg.bar.right = vec![Island::ShowDesktop];
-    cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
-    cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
     cfg.bar.always_show = vec!["Notes".into()];
     let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, language: "en", accent: None });
@@ -780,24 +767,19 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false };
     st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
     st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30) }];
-    st.weather = Some(Weather {
-        temp: 17.0,
-        feels: 15.4,
-        wind: 14.0,
-        humidity: 62.0,
-        sky: Sky::Partly,
-        day: true,
-        hours: (0..24).map(|i| (((16 + i) % 24) as u8, 17.0 - i as f32 * 0.4, if i % 5 == 3 { Sky::Rain } else { Sky::Partly }, i as f32 * 7.0 % 60.0)).collect(),
-        days: (0..7).map(|i| (day.add(i), 6.0 + i as f32, 15.0 + (i % 3) as f32 * 2.0, [Sky::Partly, Sky::Rain, Sky::Clear][i as usize % 3])).collect(),
-    });
-    let win = |label: &str, used, left, length| Window { label: label.into(), used, resets_at: utc + left, length };
-    let plan = |id: &str, name: &str, maker: &str, windows, ago| Plan { id: id.into(), name: name.into(), maker: maker.into(), windows, seen: utc - ago, spare: 0 };
-    st.accounts = vec![
-        plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
-        plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
-    ];
-    st.found = crate::jobs::Found { t3: Some(2), claude: true, ..Default::default() };
-    st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
+    // Synthetic usage only. Rendering must never open the user's Orca snapshot.
+    st.accounts = orca::plans(
+        &serde_json::json!({
+            "version":1, "series":{
+                "local|codex|demo|session":{"windowMinutes":300,"points":[[utc,81,utc+9000]]},
+                "local|codex|demo|weekly":{"windowMinutes":10080,"points":[[utc,61,utc+172800]]},
+                "local|antigravity|demo|gemini-5h":{"windowMinutes":300,"points":[[utc-2400,58,utc+7200]]},
+                "local|antigravity|demo|gemini-weekly":{"windowMinutes":10080,"points":[[utc-2400,34,utc+345600]]}
+            }
+        })
+        .to_string(),
+        utc,
+    );
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {
             st.screen.add(day.add(-d), a, 900 * (5 - i as i64) + d * 700);
@@ -805,6 +787,5 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
     st.wallpapers = os::wallpaper::choices(12);
-    st.towns = vec![];
     st
 }

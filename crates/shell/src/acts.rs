@@ -11,7 +11,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
-use smooth_core::{feeds, quickadd, Rect};
+use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
@@ -251,15 +251,6 @@ impl App {
                 }
                 self.todos_changed();
             }
-            Act::Agent(id) => {
-                if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(id.clone())) {
-                    self.st.toast = None;
-                    self.dirty |= topic::NOTES;
-                }
-                if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
-                    self.act(Act::Url(link), at);
-                }
-            }
             Act::NoteOpen(id) => {
                 let note = self.st.note(id).cloned();
                 self.dismiss(id);
@@ -312,13 +303,6 @@ impl App {
             }
             Act::Field(f) => self.set_field(Some(f)),
             Act::Submit(f) => self.submit(f),
-            Act::Result(i) => {
-                if let Some(h) = self.st.results.get(i).cloned() {
-                    self.chose(&h);
-                    self.act(h.act, at);
-                }
-            }
-
             Act::Session(s) => {
                 // As in Windows, Shift with Restart leads to the recovery options.
                 let shift = win::held(VK_SHIFT);
@@ -497,11 +481,6 @@ impl App {
                     self.say(tr("Copied"), &t);
                 }
             }
-            Act::Town(t) => {
-                self.st.drafts.insert(Field::Town, TextBox::default());
-                self.set_field(None);
-                self.set(|c| c.weather.town = Some(t));
-            }
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
@@ -662,15 +641,6 @@ impl App {
     fn copy_code(&self, t: &str) -> bool {
         self.run.hands_off || clipboard::write_secret(self.link_host(), t)
     }
-    /// Remember what was picked for what was typed.
-    pub fn chose(&mut self, h: &Hit) {
-        if let Some(what) = crate::search::habit(h) {
-            let typed = self.st.draft(Field::Search).to_string();
-            self.st.habits.learn(&typed, what, util::now());
-            self.unsaved.habits = true;
-            self.after(Tick::Save, 500);
-        }
-    }
     fn todos_changed(&mut self) {
         self.unsaved.todos = true;
         self.after(Tick::Save, 500);
@@ -690,7 +660,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Find => {}
+            Field::Filter | Field::Clips | Field::Find => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.
@@ -729,13 +699,6 @@ impl App {
                 self.set_field(None);
                 self.dirty |= topic::VIEW;
             }
-            Field::Town => {
-                if let Some(t) = self.st.towns.first().cloned() {
-                    clear(self);
-                    self.set_field(None);
-                    self.set(|c| c.weather.town = Some(t));
-                }
-            }
             Field::Calendar => {
                 if let Some(url) = smooth_core::feeds::calendar(&text) {
                     clear(self);
@@ -766,7 +729,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -776,10 +739,6 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
-            Field::Github => {
-                let name = feeds::github_user(&t).to_string();
-                self.set(|c| c.feeds.github = name)
-            }
             _ => {}
         }
     }

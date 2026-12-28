@@ -3,12 +3,10 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
-use smooth_core::agents::Phase;
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island, Percentage, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
-use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr};
 use smooth_core::{rect, Rect};
 
@@ -111,7 +109,8 @@ fn detail(st: &State, i: Island) -> String {
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}: {}", p.name, super::widgets::window_name(&w), limit(&st.cfg.ai, w.used))).collect();
+            let now = utc(st);
+            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}: {}{}", p.name, super::widgets::window_name(&w), limit(&st.cfg.ai, w.used), age_note(&w, now))).collect();
             all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
@@ -130,15 +129,10 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                     format!("{}: {}. {}", t.note.whole_sender(), t.note.title, t.note.body),
                     match &t.to {
                         To::Sender => Act::NoteOpen(t.note.id),
-                        To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
                     },
                 )
             }
-            Pill::Agents => match st.busy_agents()[..] {
-                [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
-                _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
-            },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
@@ -149,7 +143,6 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
-        Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
@@ -159,8 +152,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
 
 /// The AI accounts on the bar, each with the limit that stands for it.
 fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
-    let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
-    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
+    let now = utc(st);
+    smooth_core::usage::seats(&st.cfg.ai, &st.accounts, now).into_iter().filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(move |(p, _)| Some((p, p.main(st.cfg.ai.number, now)?)))
 }
 
 pub fn percent(v: f32) -> String {
@@ -188,6 +181,10 @@ pub fn limit(ai: &Ai, used: f32) -> String {
     let words = if ai.count == Count::Left { tr("{} left") } else { tr("{} used") };
     words.replace("{}", &percent(ai.shown(used / 100.0)))
 }
+pub fn age_note(w: &smooth_core::usage::Window, now: i64) -> String {
+    let Some(seen) = w.sampled_at.filter(|_| w.stale(now)) else { return String::new() };
+    format!(" · {}", tr("Last seen {} ago").replace("{}", &span(now - seen)))
+}
 pub fn speed(v: f64) -> String {
     format!("{}{}", bytes(v as u64), tr("/s"))
 }
@@ -200,22 +197,6 @@ fn gauge(f: &mut Flow, v: f32, glyph: char) {
     });
 }
 
-pub fn sky_glyph(s: Sky, day: bool) -> &'static str {
-    match s {
-        Sky::Clear if day => "☀️",
-        Sky::Clear => "🌙",
-        Sky::Partly if day => "⛅",
-        Sky::Partly | Sky::Cloudy => "☁️",
-        Sky::Fog => "🌫️",
-        Sky::Rain => "🌧️",
-        Sky::Snow => "🌨️",
-        Sky::Storm => "⛈️",
-    }
-}
-pub fn degrees(st: &State, t: f32) -> String {
-    let t = if st.cfg.weather.units == smooth_core::config::Units::Fahrenheit { t * 1.8 + 32.0 } else { t };
-    format!("{}°", t.round() as i32)
-}
 pub fn net_glyph(st: &State) -> char {
     let n = &st.net;
     if n.name.is_empty() {
@@ -360,13 +341,6 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.tip = tip;
                 }
             };
-            if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.status.shows(Symbol::Weather)) {
-                chunk(f, tr("Weather"), degrees(st, w.temp), None, Act::Toggle(What::Weather), &mut |f| {
-                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
-                    f.gap(5.0);
-                    f.text(&degrees(st, w.temp), 13.0, 600, c.text);
-                });
-            }
             if let Some(l) = st.keyboard.layout() {
                 chunk(f, tr("Keyboard language"), l.name.clone(), Some(l.name.clone()), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
                     // As wide as the widest of them, so that the clock stays where it is.
@@ -539,20 +513,6 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.text(tr("AI limits"), 12.5, 400, c.dim);
             }
         }
-        Island::Github => {
-            let today = st.github.iter().find(|d| d.0 == day).map_or(0, |d| d.2);
-            f.icon(g::CODE, 14.0, c.dim);
-            f.gap(8.0);
-            f.text(&today.to_string(), 13.0, 600, c.text);
-            f.gap(5.0);
-            f.text(tr("today"), 12.5, 400, c.dim);
-            f.gap(9.0);
-            for i in (0..7).rev() {
-                let level = st.github.iter().find(|d| d.0 == day.add(-i)).map_or(0, |d| d.1);
-                f.add(10.0, |ui, r| ui.p.fill(r.center(10.0, 10.0), 3.0, level_color(&c, level)));
-                f.gap(if i > 0 { 3.0 } else { 0.0 });
-            }
-        }
         Island::ScreenTime => {
             for (id, _) in st.screen.top(day, 3) {
                 f.add(20.0, |ui, r| ui.picture(&IconRef::App(id), r.center(20.0, 20.0)));
@@ -581,12 +541,6 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
 /// Seconds since 1970 in UTC; the state keeps local time.
 pub fn utc(_: &State) -> i64 {
     smooth_platform::util::now()
-}
-pub fn level_color(c: &Palette, level: u8) -> Color {
-    match level {
-        0 => c.track,
-        n => c.accent.alpha([0.35, 0.55, 0.78, 1.0][(n as usize - 1).min(3)]),
-    }
 }
 
 /// Where the icon of an app goes, and the top of its dot. Icons grow away from the edge of the screen, so the dot is on
@@ -655,16 +609,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
 }
 
-/// What an agent is up to.
-pub fn doing(p: Phase) -> &'static str {
-    match p {
-        Phase::Question => tr("Waiting for your answer"),
-        Phase::Approval => tr("Waiting for your permission"),
-        Phase::Failed => tr("Stopped by an error"),
-        Phase::Done => tr("Finished"),
-        Phase::Working | Phase::Idle => tr("At work"),
-    }
-}
+/// The resting pill greets the user by name.
 pub fn greeting(st: &State) -> String {
     let hello = match minutes(st.now) / 60 {
         5..=11 => tr("Good morning"),
@@ -700,32 +645,6 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(9.0);
             f.text(&greeting(st), 13.5, 600, c.text);
             f.gap(20.0);
-        }
-        Pill::Agents => {
-            let list = st.busy_agents();
-            let Some(a) = list.first() else { return };
-            let waits = a.phase.waits();
-            f.gap(11.0);
-            f.add(26.0, |ui, r| match st.t3() {
-                Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(26.0, 26.0)),
-                None => ui.p.icon(g::CODE, r, 16.0, c.dim),
-            });
-            f.gap(10.0);
-            let n = list.len() as u64;
-            let title = match n {
-                1 => a.title.clone(),
-                _ if waits => plural(n, "agent waits for you", "agents wait for you"),
-                _ => plural(n, "agent at work", "agents at work"),
-            };
-            let w = f.sh.measure(&title, 13.0, 600, None).0.ceil() + 2.0;
-            f.add(w.clamp(60.0, 230.0), |ui, r| {
-                if n > 1 {
-                    return ui.text(&title, r, 13.0, 600, if waits { c.warn } else { c.text });
-                }
-                ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(doing(a.phase), rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if waits { c.warn } else { c.dim });
-            });
-            f.gap(18.0);
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };

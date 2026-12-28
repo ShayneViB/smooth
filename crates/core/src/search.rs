@@ -181,85 +181,6 @@ fn slip(q: &[char], name: &[char], spare: bool) -> bool {
     }
 }
 
-/// An app by the file of its program, as people know it from elsewhere: `cmd`, `regedit`, `services.msc`. What only starts
-/// other programs says nothing about the app.
-pub fn program_score(query: &str, target: &str) -> Option<i32> {
-    const STARTERS: [&str; 11] = ["update", "launcher", "rundll32", "msiexec", "java", "javaw", "wscript", "cscript", "conhost", "chrome_proxy", "msedge_proxy"];
-    let file = target.rsplit(['\\', '/']).next()?;
-    let (name, end) = file.rsplit_once('.')?;
-    let one_of = |all: &[&str], s: &str| all.iter().any(|a| s.eq_ignore_ascii_case(a));
-    if !one_of(&["exe", "msc", "cpl"], end) || one_of(&STARTERS, name) {
-        return None;
-    }
-    if one_of(&[name, file], query) {
-        return Some(1000);
-    }
-    (query.len() > 1 && file.get(..query.len()).is_some_and(|f| f.eq_ignore_ascii_case(query))).then_some(290)
-}
-
-/// `yt lofi` and friends. Returns the label and the address.
-pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
-    let (key, rest) = query.trim().split_once(char::is_whitespace)?;
-    let rest = rest.trim();
-    if rest.is_empty() {
-        return None;
-    }
-    let (name, base) = match key.to_lowercase().as_str() {
-        "yt" => ("YouTube", "https://www.youtube.com/results?search_query="),
-        "gh" => ("GitHub", "https://github.com/search?q="),
-        "wiki" | "w" => return Some(("Wikipedia", wikipedia(crate::i18n::language_code(), rest))),
-        "maps" => ("Google Maps", "https://www.google.com/maps/search/"),
-        "so" => ("Stack Overflow", "https://stackoverflow.com/search?q="),
-        "crates" => ("crates.io", "https://crates.io/search?q="),
-        _ => return None,
-    };
-    Some((name, format!("{base}{}", encode(rest))))
-}
-
-/// The one in the language on the screen. Both kinds of Chinese share one.
-fn wikipedia(code: &str, what: &str) -> String {
-    let language = code.split('-').next().unwrap_or(code);
-    format!("https://{language}.wikipedia.org/w/index.php?search={}", encode(what))
-}
-
-pub fn encode(s: &str) -> String {
-    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
-}
-
-/// `example.com/x`, `localhost:3000` or `192.168.1.1` typed into search is an address, `file.txt` is not.
-pub fn as_url(q: &str) -> Option<String> {
-    let q = q.trim();
-    if q.contains(char::is_whitespace) {
-        return None;
-    }
-    for scheme in ["https://", "http://"] {
-        if q.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme)) {
-            // A local host can be just one letter. A path or query alone is not a host.
-            let authority = q[scheme.len()..].split(['/', '?', '#']).next()?;
-            let host = authority.rsplit('@').next()?;
-            return (!host.is_empty() && !host.starts_with(':')).then(|| q.to_string());
-        }
-    }
-    let host = q.split(['/', '?', '#']).next()?;
-    let (host, port) = host.split_once(':').unwrap_or((host, "443"));
-    port.parse::<u16>().ok()?;
-    // Things on this PC or in the house seldom have a certificate.
-    if host.eq_ignore_ascii_case("localhost") {
-        return Some(format!("http://{q}"));
-    }
-    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
-        let near = ip.is_loopback() || ip.is_private() || ip.is_link_local();
-        return Some(format!("{}://{q}", if near { "http" } else { "https" }));
-    }
-    let tld = host.rsplit('.').next()?.to_ascii_lowercase();
-    // Besides these the countries that speak a language of the interface, but not `py` and `do`: those are files.
-    let known = [
-        "com", "org", "net", "io", "dev", "pl", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs", "ar", "at", "bo", "br", "by", "ch", "cl", "cn", "cr", "cu", "cz",
-        "ec", "es", "fr", "gt", "hk", "hn", "hu", "it", "jp", "kr", "kz", "mx", "ni", "pa", "pe", "pt", "ru", "sv", "tr", "tw", "uy", "ve", "vn",
-    ];
-    (host.contains('.') && !host.starts_with('.') && !host.contains('@') && known.contains(&tld.as_str())).then(|| format!("https://{q}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,26 +266,6 @@ mod tests {
         assert_eq!((score_exact("chorme", "Google Chrome"), score_exact("chrome", "Google Chrome")), (None, score("chrome", "Google Chrome")));
     }
     #[test]
-    fn explicit_urls_need_a_host_instead_of_a_minimum_length() {
-        for q in ["http://pi", "HTTPS://nas", "http://x/a", "https://[::1]:8443/"] {
-            assert_eq!(as_url(q).as_deref(), Some(q));
-        }
-        for q in ["http:///folder", "https://?query", "http://#anchor", "http://:8080", "https://user@/path"] {
-            assert_eq!(as_url(q), None, "{q}");
-        }
-    }
-    #[test]
-    fn programs_go_by_their_files() {
-        let cmd = r"C:\Windows\System32\cmd.exe";
-        assert_eq!([program_score("cmd", cmd), program_score("CMD.EXE", cmd), program_score("cm", cmd)], [Some(1000), Some(1000), Some(290)]);
-        assert_eq!(program_score("services.msc", r"C:\Windows\system32\services.msc"), Some(1000));
-        for (q, target) in
-            [("windows", cmd), ("md", cmd), ("c", cmd), ("żółw", cmd), ("update", r"C:\Chat\Update.exe"), ("chrome", r"C:\Chrome\chrome_proxy.exe"), ("notes", r"C:\notes.txt"), ("x", "")]
-        {
-            assert_eq!(program_score(q, target), None, "{q}");
-        }
-    }
-    #[test]
     fn the_other_layout_has_the_same_keys() {
         for (en, ru) in [("ghbdtn!", "привет!"), (",kjryjn", "блокнот"), ("Discord", "Вшысщкв"), ("Yo 42", "Нщ 42"), ("`;", "ёж")] {
             assert_eq!(other_layout(ru).as_deref(), Some(en));
@@ -373,42 +274,5 @@ mod tests {
         for q in ["x", "42", "app тест", "rust-lang.org", "https://example.com", "Łódź"] {
             assert_eq!(other_layout(q), None, "{q}");
         }
-    }
-    #[test]
-    fn urls_and_shortcuts() {
-        assert_eq!(as_url("github.com/x").as_deref(), Some("https://github.com/x"));
-        assert_eq!(as_url("notes.txt"), None);
-        for q in ["localhost", "LocalHost:3000/app", "127.0.0.1:8080", "192.168.1.1", "10.0.0.2/admin"] {
-            assert_eq!(as_url(q), Some(format!("http://{q}")), "{q}");
-        }
-        assert_eq!(as_url("1.1.1.1").as_deref(), Some("https://1.1.1.1"));
-        for q in ["1.2.3", "300.1.1.1", "192.168.1.1:x", "localhost.txt"] {
-            assert_eq!(as_url(q), None, "{q}");
-        }
-        assert_eq!(as_url("hello world.com"), None);
-        for q in ["GITHUB.COM", "example.com:8443/x", "example.com?q=a.b", "example.com#top"] {
-            assert_eq!(as_url(q), Some(format!("https://{q}")));
-        }
-        assert_eq!(as_url("HTTPS://Example.com").as_deref(), Some("HTTPS://Example.com"));
-        for q in ["ola@example.com", "example.com:x", "example.com:", "example.com:99999", "notes.txt?a.com", ".com:80", "https://"] {
-            assert_eq!(as_url(q), None, "{q}");
-        }
-        assert_eq!(["en", "pl", "zh-tw"].map(|l| wikipedia(l, "a b")), ["en", "pl", "zh"].map(|l| format!("https://{l}.wikipedia.org/w/index.php?search=a%20b")));
-        for q in ["sat.gob.mx", "mercadolibre.com.mx/ofertas", "rae.es", "allegro.cz", "www.gov.br"] {
-            assert_eq!(as_url(q), Some(format!("https://{q}")));
-        }
-        for q in ["main.py", "run.sh", "README.md", "a.mxl"] {
-            assert_eq!(as_url(q), None, "{q}");
-        }
-        assert_eq!(shortcut("yt lo fi").unwrap().1, "https://www.youtube.com/results?search_query=lo%20fi");
-        assert_eq!(encode("zażółć"), "za%C5%BC%C3%B3%C5%82%C4%87");
-    }
-    #[test]
-    fn shortcuts_accept_pasted_whitespace_and_full_width_spaces() {
-        for q in ["yt\tlo fi", "yt\u{3000}lo fi", "yt\u{a0} lo fi"] {
-            assert_eq!(shortcut(q), shortcut("yt lo fi"), "{q}");
-        }
-        assert_eq!(shortcut("yt\t "), None);
-        assert_eq!(shortcut("ytlo fi"), None);
     }
 }

@@ -117,15 +117,6 @@ fn main() {
                 }));
                 wait(2500);
             }
-            "files" => {
-                for q in ["smooth", "zdj", "pdf"] {
-                    let t = Instant::now();
-                    let r = files::search(q, 8);
-                    println!("{q}: {:?} in {:?}", r.map(|v| v.len()), t.elapsed());
-                    let t = Instant::now();
-                    println!("  elsewhere: {} in {:?}", files::elsewhere(q, 8).len(), t.elapsed());
-                }
-            }
             // Time to switch to Xbox mode and back.
             "xbox" => {
                 wins::watch_xbox(show("xbox mode"));
@@ -157,7 +148,6 @@ fn main() {
                 x.blur(8);
                 println!("{} choices", wallpaper::choices(60).len());
             }
-            "web" => println!("{:?}", web::get("https://api.open-meteo.com/v1/forecast?latitude=52&longitude=21&current=temperature_2m").map(|t| t.len())),
             "privacy" => {
                 privacy::watch(show("in use"));
                 wait(200);

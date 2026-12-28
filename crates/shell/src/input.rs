@@ -603,11 +603,6 @@ impl App {
                 match button {
                     Button::Left => self.act(spot.act, at),
                     Button::Right => {
-                        // The menu is about this one, so the card next to the results should be too.
-                        if let Act::Result(i) = spot.act {
-                            self.st.selected = i;
-                            self.dirty |= topic::SEARCH;
-                        }
                         let act = match (&spot.alt, slot) {
                             (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
                             (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
@@ -880,7 +875,6 @@ impl App {
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
         match self.panel()? {
-            What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             What::Settings(_) => Some(Field::Find),
             _ => None,
@@ -1008,12 +1002,6 @@ impl App {
     /// The text of a field is different now.
     pub fn edited(&mut self, f: Field) {
         match f {
-            Field::Search => {
-                (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
-                self.later(Tick::Files, 120);
-                self.dirty |= topic::SEARCH;
-            }
-            Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
             _ => {}
@@ -1033,12 +1021,11 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.leave_menu(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Filter | Field::Clips | Field::Find) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
@@ -1054,25 +1041,9 @@ impl App {
             }
             _ if self.clips_key(k, ctrl) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
-            VK_LEFT | VK_RIGHT if searching && !menu && !ctrl && !shift && self.search_side(k == VK_RIGHT) => return,
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
-            VK_UP | VK_DOWN if searching && self.focus.is_none() => {
-                let n = self.st.results.len().min(crate::views::start::ROWS);
-                if n > 0 {
-                    self.st.selected = (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n;
-                    self.dirty |= topic::SEARCH;
-                }
-                return;
-            }
             VK_RETURN if self.focus.is_none() => {
-                if searching {
-                    let hit = self.st.results.get(self.st.selected).cloned();
-                    if let Some(h) = hit {
-                        self.chose(&h);
-                        let admin = h.more.iter().find(|m| ctrl && matches!(m.2, Act::Admin(_))).map(|m| m.2.clone());
-                        self.act(admin.unwrap_or(h.act), self.keyboard());
-                    }
-                } else if let Some(f) = self.st.field {
+                if let Some(f) = self.st.field {
                     self.submit(f);
                 } else if let Some(What::Welcome(n)) = self.panel() {
                     let next = if *n < 2 { Act::Open(What::Welcome(n + 1)) } else { Act::Close };
@@ -1103,29 +1074,6 @@ impl App {
             VK_DOWN => self.go(0.0, 1.0),
             _ => {}
         }
-    }
-    /// From the search field to the buttons of the selected result, and back. `false`: the arrow belongs to the text.
-    fn search_side(&mut self, right: bool) -> bool {
-        let Some((n, slot)) = self.front() else { return false };
-        let Some(s) = self.screens[n].surface(slot) else { return false };
-        let order = s.page.order();
-        let open = order.iter().position(|p| s.page.spot(*p).is_some_and(|spot| opens_result(&spot.act, spot.role, self.st.selected)));
-        let Some(open) = open else { return false };
-        let focus = self.focus.filter(|f| f.1 == slot).and_then(|f| order.iter().position(|p| *p == f.2));
-        if right {
-            if focus.is_none() && !self.st.drafts.get(&Field::Search).is_some_and(at_end) {
-                return false;
-            }
-            if focus.is_none_or(|i| i < open) {
-                self.focus_on(n, slot, order[open]);
-            }
-        } else if focus.is_some_and(|i| i >= open) {
-            self.show_focus(None);
-            self.set_field(Some(Field::Search));
-        } else {
-            return false;
-        }
-        true
     }
     /// An action started from the keyboard happens on the open panel.
     pub fn keyboard(&self) -> At {
@@ -1305,7 +1253,6 @@ impl App {
         match k {
             Key::Language => self.look_at_keyboard(),
             Key::Win => toggle(self, What::Start, true),
-            Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
@@ -1586,15 +1533,6 @@ fn peek_change(current: Option<isize>, target: Option<isize>, inside: bool) -> P
     }
 }
 
-fn at_end(t: &TextBox) -> bool {
-    t.anchor == t.caret && t.caret == t.len()
-}
-
-/// The result and the button that opens it have the same action, but different roles.
-fn opens_result(act: &Act, role: Role, selected: usize) -> bool {
-    role == Role::Button && matches!(act, Act::Result(i) if *i == selected)
-}
-
 fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<Place> {
     spots.find_map(|(p, a)| matches!(a, Act::Tray(_)).then_some(p))
 }
@@ -1642,19 +1580,6 @@ mod tests {
         assert_eq!(peek_change(None, None, true), Peek::Keep);
         assert_eq!(peek_change(None, None, false), Peek::Keep);
     }
-    #[test]
-    fn right_enters_the_selected_results_actions_only_after_editing() {
-        let mut t = TextBox::new("докер");
-        assert!(at_end(&t));
-        t.go(Move::Left, false);
-        assert!(!at_end(&t));
-        t.go(Move::End, true);
-        assert!(!at_end(&t));
-        assert!(!opens_result(&Act::Result(1), Role::Radio(true), 1));
-        assert!(!opens_result(&Act::Result(0), Role::Button, 1));
-        assert!(opens_result(&Act::Result(1), Role::Button, 1));
-    }
-
     #[test]
     fn a_dragged_file_brings_one_window_forward_or_offers_all() {
         let look = util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };

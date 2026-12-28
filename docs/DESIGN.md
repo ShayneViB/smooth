@@ -18,7 +18,7 @@ This is the map: what the parts are, which rules hold them together, and the rea
 motion   springs; no dependencies            ┐
 shapes   colours, palettes, rectangles       ├ MIT or Apache-2.0, usable on their own
 compose  glass, text, small moving parts     ┘
-core     settings, dates, search, parsers, which button belongs to which window
+core     settings, dates, text matching, parsers, which button belongs to which window
 platform windows, keys, sound, media, network, notifications, taskbar, tray
 shell    state, views, input, and the loop that ties them together
 ```
@@ -287,29 +287,21 @@ than five times, so all of this comes to an end. A change to an icon we never he
 Menus of Windows stay on top by themselves, but what a program draws instead often does not. While such a window of a tray icon is in front, ours on
 that screen go right below it. A window the taskbar would show does not have that effect, or the bar would be gone for as long as it is in front.
 
-## Search
+## Start and settings
 
-`core/search.rs` gives every name points for what was typed: the name itself, its beginning, the beginning of a word, first letters, letters
-with gaps, and least of all one slip of the fingers. Accents do not count in any language. Commands that end a session and the titles of windows
-only match what was typed right. `core/habits.rs` lifts what was chosen before for the same letters.
-
-Pages of the settings and tools of Windows are one short table in `shell/search.rs`, with more words for each in every language. Windows keeps a
-longer list for its own search, but it took 17 seconds to read the first time and is full of things this computer does not have.
-Shortcuts on the desktop count as apps when they start a program and the Start menu does not have it. The names of files that programs keep for
-themselves, such as `node_modules`, are left out.
+Start lists pins, recent files and applications, including desktop shortcuts that start programs.
+The settings filter matches text from the actual settings rows. The window switcher and clipboard keep their own filters.
 
 ## Limits and faces
 
-Plan limits are read, never asked for. `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in
-`~/.t3/caches` (only the limits; the rest of those files is left alone), the sessions Codex writes down, what Claude Code hands to its status
-line, the history the Claude app keeps of its percentages (without when they start over; that is taken from another reading if one knows), and files or addresses in a format of our own. The same account from two sources is one account, with the newer numbers. An
-account T3 Code has not refreshed for a day longer than the others is a leftover and is not shown. When its `desktop-settings.json` says that it
-works in WSL, `wsl.exe` reads the same files there, every five minutes at most and only while that distribution runs: looking must not start it. Numbers, bars and rings say what is left, unless the settings ask for what is used.
+When enabled, the local Orca source reads version 1 of `%APPDATA%\orca\orca-usage-readings.json`. The parser in
+`crates/core/src/usage/orca.rs` groups the newest valid local samples by provider, account and allowance family.
+Only a local hashed identifier is kept for display preferences. Each window expires at its reset or after a full
+window without another reading. Samples older than 30 minutes carry an age in the panel and stop producing forecasts and alerts.
 
-The agents of T3 Code come from its database, `userdata/statev2.sqlite`. It is opened read-only and only for the length of one query (3 ms on a
-database of 1.2 GB), because T3 Code replaces the file when it tidies up, and only after its write-ahead log has changed. The query asks for
-titles and states, never for messages. `core/agents.rs` decides what they mean, by the rules T3 Code applies itself. A database this does not
-understand is the same as none. One inside WSL is not read: SQLite cannot lock it from Windows, and without the lock it could be damaged.
+Native Codex session scanning runs only when enabled and no valid Codex plan is available from Orca.
+The Claude app, Claude Code status line and explicitly configured files or HTTPS sources still use the same plan display.
+The bar shows remaining percentages by default. Start lists apps and optional recent files. Win+S and Win+Q have no Smooth action.
 
 Windows gives other programs the words of a notification but not its picture. That is in the original text, which Windows keeps in
 `wpndatabase.db`. Everything is read from there: it is opened read-only, with the SQLite that comes with Windows, and only when its size or time, or that
@@ -363,7 +355,6 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 |---|---|
 | `config.toml` | settings; read again when somebody else changes it; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
-| `habits.json` | what was chosen in the search for which letters: the last 400, only apps, tools and pages of the settings |
 | `stash` | the pictures that were copied |
 | `taskbar.txt` | there only while the taskbar is hidden |
 | `timer.json` | there only during an update: the timer that was running |
@@ -377,9 +368,9 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+  `month`, `notes`, `start`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
-  Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
+  Views can have a value there, such as `pill-volume:0.4` or `pill-timer:600`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.
 - `SMOOTH_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `SMOOTH_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard.
 - `cargo run -p smooth-platform --example probe -- <part>` prints what the platform layer sees.

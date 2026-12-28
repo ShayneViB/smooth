@@ -1,9 +1,7 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
-use smooth_core::agents::Agent;
 use smooth_core::color::Color;
 use smooth_core::config::Config;
 use smooth_core::date::{self, Date};
-use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
 use smooth_core::removal::Remove;
@@ -33,10 +31,7 @@ impl Turn {
         self.0.load(SeqCst) == turn
     }
 }
-pub static WEATHER: Turn = Turn(AtomicU64::new(0));
-pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
-pub static GITHUB: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
@@ -77,19 +72,13 @@ pub enum Msg {
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
     Recent(Vec<(String, String)>),
-    Files(String, Vec<os::files::Hit>),
-    Weather(u64, Option<Weather>),
-    Towns(u64, Vec<Town>),
     Events(u64, Vec<Event>),
-    Github(u64, Vec<(Date, u8, u32)>),
-    Limits(Vec<Plan>, Found),
+    Limits(u64, Vec<Plan>, Found),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
     /// It is in place, or what went wrong.
     Updated(Result<(), String>),
-    /// The threads of T3 Code, if they could be read.
-    Agents(Option<Vec<Agent>>),
     /// The desktop picture of every screen, the accent colour of the main one, and blurred pictures for the glass.
     Wallpaper(Vec<(isize, Pixels)>, Option<Color>, Vec<(isize, Pixels)>),
     /// The wallpaper may have changed.
@@ -335,48 +324,6 @@ pub fn wallpapers(link: &Link) {
     thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
 }
 
-static QUERY: AtomicU64 = AtomicU64::new(0);
-pub fn files(link: &Link, query: String) {
-    let link = link.clone();
-    let turn = QUERY.fetch_add(1, SeqCst) + 1;
-    thread("files", move || {
-        const MAX: usize = 8;
-        // Something else may be typed in the meantime.
-        let current = || QUERY.load(SeqCst) == turn;
-        let mut hits = os::files::search(&query, MAX).unwrap_or_default();
-        if current() {
-            link.send(Msg::Files(query.clone(), hits.clone()));
-        }
-        if hits.len() < MAX && current() {
-            let more = os::files::elsewhere(&query, MAX - hits.len());
-            if !more.is_empty() && current() {
-                hits.extend(more);
-                link.send(Msg::Files(query, hits));
-            }
-        }
-    });
-}
-
-pub fn weather(link: &Link, t: &Town) {
-    let url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7",
-        t.lat, t.lon
-    );
-    let (link, turn) = (link.clone(), WEATHER.next());
-    thread("weather", move || link.send(Msg::Weather(turn, os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
-}
-pub fn towns(link: &Link, name: &str) {
-    // It knows `zh`, but not `zh-tw`.
-    let lang = smooth_core::i18n::language_code().split('-').next().unwrap_or("en");
-    let (link, turn, names) = (link.clone(), TOWNS.next(), feeds::town_names(name));
-    thread("towns", move || {
-        let ask = |name: &String| {
-            let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=50&language={lang}&name={}", smooth_core::search::encode(name));
-            Some(feeds::towns(&os::web::get(&url).ok()?, name)).filter(|t| !t.is_empty())
-        };
-        link.send(Msg::Towns(turn, names.iter().find_map(ask).unwrap_or_default()));
-    });
-}
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {
     // Many years of appointments can be longer than other documents.
@@ -405,19 +352,6 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
 fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
-pub fn github(link: &Link, user: &str) {
-    if user.is_empty() || !user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return;
-    }
-    let url = format!("https://github.com/users/{user}/contributions");
-    let (link, turn) = (link.clone(), GITHUB.next());
-    thread("github", move || {
-        if let Ok(t) = os::web::get(&url) {
-            link.send(Msg::Github(turn, feeds::contributions(&t)));
-        }
-    });
-}
-
 /// Where the status line command leaves what Claude Code told it.
 pub fn claude_file() -> PathBuf {
     data_dir().join("claude.json")
@@ -430,23 +364,33 @@ fn age(p: &Path) -> Option<i64> {
 pub struct Found {
     /// A change to local sign-in state can mean a different account.
     pub codex_since: Option<i64>,
-    /// Accounts T3 Code knows; `None` when it is not on this PC.
-    pub t3: Option<usize>,
     /// The Claude app writes its limits down here.
     pub claude: bool,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
 
-pub fn agents(link: &Link) {
-    let link = link.clone();
-    thread("agents", move || {
-        let rows = os::agents::root().and_then(|r| os::agents::read(&r));
-        link.send(Msg::Agents(rows.map(|r| smooth_core::agents::agents(&r))));
-    });
+fn orca_plans(enabled: bool) -> Vec<Plan> {
+    use smooth_core::usage::orca;
+    use std::io::Read;
+    if !enabled {
+        return vec![];
+    }
+    let read = || {
+        let dir = std::env::var_os("APPDATA").filter(|d| !d.is_empty())?;
+        let file = std::fs::File::open(PathBuf::from(dir).join("orca").join("orca-usage-readings.json")).ok()?;
+        if file.metadata().ok()?.len() > orca::MAX_BYTES as u64 {
+            return None;
+        }
+        let mut data = String::new();
+        file.take(orca::MAX_BYTES as u64 + 1).read_to_string(&mut data).ok()?;
+        Some(orca::plans(&data, os::util::now()))
+    };
+    read().unwrap_or_default()
 }
+
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
-pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
+pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, generation: u64) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
         let f = claude_file();
@@ -457,20 +401,14 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             all.extend(os::util::read(&f).and_then(|t| usage::claude(&t, age(&f)?)));
             all.extend(app.and_then(claude_app));
         }
-        let home = cfg.codex.then(codex_home).flatten();
+        let orca = orca_plans(cfg.orca);
+        let home = usage::orca::needs_native_codex(cfg.codex, &orca).then(codex_home).flatten();
+        all.extend(orca);
         let codex_since = home.as_ref().and_then(|p| age(&p.join("auth.json")));
         if let Some(home) = &home {
             all.extend(codex(home.join("sessions"), codex_since));
         }
-        let files = os::agents::limits(cfg.t3);
-        let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|t| usage::t3(t)).collect();
-        // It reads all accounts together, so one that stayed behind was removed there.
-        let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
-        t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, own: vec![] };
-        if cfg.t3 {
-            all.extend(t3);
-        }
+        let mut found = Found { codex_since, claude, own: vec![] };
         for s in &cfg.sources {
             let own = match s.starts_with("https://") {
                 true => usage::own(&fetched(s), s, os::util::now()),
@@ -489,7 +427,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         });
         // A slow custom source may have kept this worker alive across an account switch.
         if home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since {
-            link.send(Msg::Limits(all, found));
+            link.send(Msg::Limits(generation, all, found));
         }
     });
 }

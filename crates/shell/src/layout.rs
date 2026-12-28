@@ -97,7 +97,6 @@ pub fn room(st: &State, ctx: Ctx) -> f32 {
 /// What a panel belongs to: opening one closes the one before, which can move its island.
 pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
     let island = match what {
-        What::Weather => Island::Status,
         // The rest of the apps opens at its button, not at the island.
         What::Widget(i) if *i != Island::Apps => *i,
         _ => return from,
@@ -257,11 +256,11 @@ mod tests {
         }
     }
     #[test]
-    fn start_and_search_share_an_anchor() {
+    fn start_stays_anchored_with_or_without_recent_files() {
         let (ctx, mut st) = screen(1920.0, 1080.0);
         st.cfg.bar.magnify = false;
         let button = rect(902.0, 1033.0, 36.0, 32.0);
-        for size in [(640.0, 615.0), (800.0, 478.0)] {
+        for size in [(640.0, 544.8), (640.0, 462.8)] {
             let r = popover(&st, ctx, button, size);
             assert_eq!((r.w, r.h), size);
             assert_eq!(r.cx(), button.cx());
@@ -395,7 +394,7 @@ mod tests {
         let open = islands(&st, &sh, &mut ctx, Some((Island::Pill, (640.0, 615.0))));
         let rest = islands(&st, &sh, &mut ctx, None);
         let at = |places: &[(Island, Rect)], i| places.iter().find(|p| p.0 == i).unwrap().1;
-        for (what, i) in [(What::Weather, Island::Status), (What::Widget(Island::Cpu), Island::Cpu)] {
+        for (what, i) in [(What::Widget(Island::Memory), Island::Memory), (What::Widget(Island::Cpu), Island::Cpu)] {
             let (old, new) = (at(&open, i), at(&rest, i));
             assert_ne!(old, new, "an open panel moves its neighbours");
             assert_eq!(anchored(&what, old, &rest), new);
@@ -455,7 +454,7 @@ mod tests {
         assert_eq!(no_room(&st, &sh, ctx), [], "an empty group of tray icons does not count");
         st.cfg.bar.order = Island::ALL.to_vec();
         let lost = no_room(&st, &sh, screen(800.0, 600.0).0);
-        assert!(lost.contains(&Island::Github) && lost.iter().all(|i| !i.fixed() && *i != Island::Tray), "{lost:?}");
+        assert!(!lost.is_empty() && lost.iter().all(|i| !i.fixed() && *i != Island::Tray), "{lost:?}");
     }
     #[test]
     fn the_bar_keeps_its_distance() {

@@ -1,0 +1,50 @@
+name: Smooth custom build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['ShayneViB/*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+          rustup default stable
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked -p smooth-shell
+      - name: Verify version and render Simplified Chinese previews
+        run: |
+          set -euo pipefail
+          exe=target/release/smooth.exe
+          version=$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)
+          test -n "$version"
+          test "$("$exe" --version | tr -d '\r')" = "Smooth $version"
+          mkdir -p out/screenshots
+          for scene in bar start home month quick-all widget-ai settings-ai settings-feeds settings-search settings-keys settings-islands settings-alerts settings-privacy; do
+            png="out/screenshots/$scene.png"
+            "$exe" --render "$scene" "$png" zh-cn
+            test -s "$png"
+          done
+          cp "$exe" out/smooth.exe
+          cd out
+          sha256sum -b smooth.exe > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smooth-custom-windows-x64
+          path: out/
+          if-no-files-found: error

@@ -42,9 +42,7 @@ pub mod g {
     pub const UP: char = '\u{E70E}';
     pub const BACK: char = '\u{E72B}';
     pub const FOLDER: char = '\u{E8B7}';
-    pub const FILE: char = '\u{E8A5}';
     pub const GLOBE: char = '\u{E774}';
-    pub const CALC: char = '\u{E8EF}';
     pub const COPY: char = '\u{E8C8}';
     pub const PASTE: char = '\u{E77F}';
     pub const CAMERA: char = '\u{E722}';
@@ -53,11 +51,9 @@ pub mod g {
     pub const SUN: char = '\u{E706}';
     pub const NIGHT: char = '\u{F08C}';
     pub const TIMER: char = '\u{E916}';
-    pub const CLOCK: char = '\u{E823}';
     pub const CPU: char = '\u{E950}';
     pub const MEMORY: char = '\u{EEA0}';
     pub const DISK: char = '\u{EDA2}';
-    pub const NETWORK: char = '\u{E968}';
     pub const HOTSPOT: char = '\u{E88A}';
     pub const VPN: char = '\u{E705}';
     pub const AIRPLANE: char = '\u{E709}';
@@ -69,7 +65,6 @@ pub mod g {
     pub const MOUSE: char = '\u{E962}';
     pub const GAMEPAD: char = '\u{E7FC}';
     pub const PHONE: char = '\u{E8EA}';
-    pub const PERSON: char = '\u{E77B}';
     pub const BRUSH: char = '\u{E771}';
     pub const APPS: char = '\u{E71D}';
     pub const BAR: char = '\u{E90E}';
@@ -82,7 +77,6 @@ pub mod g {
     pub const MORE: char = '\u{E712}';
     pub const LEAF: char = '\u{EC0A}';
     pub const SPEED: char = '\u{EC4A}';
-    pub const CODE: char = '\u{E943}';
     pub const HOME: char = '\u{E80F}';
     pub const SEE: char = '\u{E7B3}';
     pub const HIDE: char = '\u{ED1A}';
