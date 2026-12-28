@@ -18,7 +18,7 @@ This is the map: what the parts are, which rules hold them together, and the rea
 motion   springs; no dependencies            ┐
 shapes   colours, palettes, rectangles       ├ MIT or Apache-2.0, usable on their own
 compose  glass, text, small moving parts     ┘
-core     settings, dates, search, parsers, which button belongs to which window
+core     settings, dates, text matching, parsers, which button belongs to which window
 platform windows, keys, sound, media, network, notifications, taskbar, tray
 shell    state, views, input, and the loop that ties them together
 ```
@@ -210,15 +210,14 @@ The parser accepts any bytes without panicking.
 
 ## Limits and faces
 
-Plan limits are read, never asked for. `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in
-`~/.t3/caches` (only the limits; the rest of those files is left alone), the sessions Codex writes down, what Claude Code hands to its status
-line, the history the Claude app keeps of its percentages (without when they start over; that is taken from another reading if one knows), and files or addresses in a format of our own. The same account from two sources is one account, with the newer numbers. An
-account T3 Code has not refreshed for a day longer than the others is a leftover and is not shown. Numbers, bars and rings say what is left, unless the settings ask for what is used.
+When enabled, the local Orca source reads version 1 of `%APPDATA%\orca\orca-usage-readings.json`. The parser in
+`crates/core/src/usage/orca.rs` groups the newest valid local samples by provider, account and allowance family.
+Only a local hashed identifier is kept for display preferences. Each window expires at its reset or after a full
+window without another reading. Samples older than 30 minutes carry an age in the panel and stop producing forecasts and alerts.
 
-The agents of T3 Code come from its database, `userdata/statev2.sqlite`. It is opened read-only and only for the length of one query (3 ms on a
-database of 1.2 GB), because T3 Code replaces the file when it tidies up, and only after its write-ahead log has changed. The query asks for
-titles and states, never for messages. `core/agents.rs` decides what they mean, by the rules T3 Code applies itself. A database this does not
-understand is the same as none.
+Native Codex session scanning runs only when enabled and no valid Codex plan is available from Orca.
+The Claude app, Claude Code status line and explicitly configured files or HTTPS sources still use the same plan display.
+The bar shows remaining percentages by default. Start lists apps and optional recent files. Win+S and Win+Q have no Smooth action.
 
 Windows gives other programs the words of a notification but not its picture. That is in the original text, which Windows keeps in
 `wpndatabase.db`; it is opened read-only, with the SQLite that comes with Windows, and only when there is a new notification. That there is one shows in the size and
@@ -283,9 +282,9 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+  `month`, `notes`, `start`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
-  Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
+  Views can have a value there, such as `pill-volume:0.4` or `pill-timer:600`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.
 - `SMOOTH_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `SMOOTH_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard.
 - `cargo run -p smooth-platform --example probe -- <part>` prints what the platform layer sees.

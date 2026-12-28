@@ -187,11 +187,11 @@ mod tests {
         }
     }
     #[test]
-    fn start_and_search_share_an_anchor() {
+    fn start_stays_anchored_with_or_without_recent_files() {
         let (ctx, mut st) = screen(1920.0, 1080.0);
         st.cfg.bar.magnify = false;
         let button = rect(902.0, 1033.0, 36.0, 32.0);
-        for size in [(640.0, 615.0), (800.0, 478.0)] {
+        for size in [(640.0, 544.8), (640.0, 462.8)] {
             let r = popover(&st, ctx, button, size);
             assert_eq!((r.w, r.h), size);
             assert_eq!(r.cx(), button.cx());

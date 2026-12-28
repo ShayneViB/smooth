@@ -1,6 +1,5 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
-use crate::feeds::Town;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -38,10 +37,6 @@ choice!(
     Detail { Rings, Numbers, Names }
 );
 choice!(
-    /// Which news of the agents in T3 Code the pill tells: none, only when one cannot go on alone, or also when one is done.
-    Agents { Off, Needed, All }
-);
-choice!(
     /// Where an AI account is shown.
     Seat { Bar, Panel, Hidden }
 );
@@ -54,9 +49,7 @@ choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
-choice!(Units { Celsius, Fahrenheit });
 choice!(Size { Normal, Small, Large, Larger });
-choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
 impl Size {
     pub fn factor(self) -> f32 {
@@ -65,26 +58,6 @@ impl Size {
             Size::Normal => 1.0,
             Size::Large => 1.14,
             Size::Larger => 1.3,
-        }
-    }
-}
-
-impl Engine {
-    pub fn url(self, q: &str) -> String {
-        let base = match self {
-            Engine::Google => "https://www.google.com/search?q=",
-            Engine::DuckDuckGo => "https://duckduckgo.com/?q=",
-            Engine::Bing => "https://www.bing.com/search?q=",
-            Engine::Brave => "https://search.brave.com/search?q=",
-        };
-        format!("{base}{}", crate::search::encode(q))
-    }
-    pub fn name(self) -> &'static str {
-        match self {
-            Engine::Google => "Google",
-            Engine::DuckDuckGo => "DuckDuckGo",
-            Engine::Bing => "Bing",
-            Engine::Brave => "Brave",
         }
     }
 }
@@ -100,7 +73,6 @@ pub enum Island {
     Disk,
     Network,
     Ai,
-    Github,
     ScreenTime,
     Wallpaper,
     Tray,
@@ -108,21 +80,8 @@ pub enum Island {
 }
 
 impl Island {
-    pub const ALL: &'static [Island] = &[
-        Island::Status,
-        Island::Pill,
-        Island::Apps,
-        Island::Memory,
-        Island::Cpu,
-        Island::Disk,
-        Island::Network,
-        Island::Ai,
-        Island::Github,
-        Island::ScreenTime,
-        Island::Wallpaper,
-        Island::Tray,
-        Island::ShowDesktop,
-    ];
+    pub const ALL: &'static [Island] =
+        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::ScreenTime, Island::Wallpaper, Island::Tray, Island::ShowDesktop];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -136,7 +95,6 @@ pub struct Config {
     pub look: Look,
     pub bar: Bar,
     pub home: Home,
-    pub weather: WeatherCfg,
     pub search: SearchCfg,
     pub alerts: Alerts,
     pub games: Games,
@@ -241,18 +199,9 @@ pub struct Home {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct WeatherCfg {
-    pub town: Option<Town>,
-    pub units: Units,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct SearchCfg {
-    pub engine: Engine,
-    pub files: bool,
     pub recent: bool,
-    /// Every app below the pins in Start; without it the search still finds them.
+    /// Show the full application list below the pins.
     pub all_apps: bool,
 }
 
@@ -263,7 +212,6 @@ pub struct Alerts {
     pub in_pill: bool,
     pub codes: bool,
     pub seconds: u32,
-    pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     pub muted: Vec<String>,
@@ -279,7 +227,6 @@ pub struct Games {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Feeds {
-    pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
 }
@@ -287,8 +234,7 @@ pub struct Feeds {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ai {
-    /// Read what T3 Code knows.
-    pub t3: bool,
+    pub orca: bool,
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
     pub codex: bool,
@@ -364,19 +310,14 @@ impl Default for Home {
         Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
     }
 }
-impl Default for WeatherCfg {
-    fn default() -> Self {
-        Self { town: None, units: Units::Celsius }
-    }
-}
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { recent: true, all_apps: true }
     }
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -386,13 +327,13 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { calendars: vec![], clipboard: true }
     }
 }
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { orca: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -407,7 +348,11 @@ impl Ai {
 impl Config {
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
-        let Ok(t) = text.parse::<toml::Table>() else { return Config::default() };
+        let Ok(mut t) = text.parse::<toml::Table>() else { return Config::default() };
+        // Drop the retired island before decoding the vector, keeping every other position.
+        if let Some(order) = t.get_mut("bar").and_then(|b| b.get_mut("order")).and_then(toml::Value::as_array_mut) {
+            order.retain(|item| !item.as_str().is_some_and(|s| s.eq_ignore_ascii_case("github")));
+        }
         fn section<T: for<'a> Deserialize<'a> + Default + Serialize>(t: &toml::Table, k: &str) -> T {
             let Some(v) = t.get(k) else { return T::default() };
             if let Ok(x) = v.clone().try_into() {
@@ -429,7 +374,6 @@ impl Config {
             look: section(&t, "look"),
             bar: section(&t, "bar"),
             home: section(&t, "home"),
-            weather: section(&t, "weather"),
             search: section(&t, "search"),
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
@@ -491,10 +435,41 @@ mod tests {
     }
 
     #[test]
+    fn retired_settings_leave_other_choices_intact() {
+        let cfg = Config::parse(
+            r#"
+            [bar]
+            order = ["apps", "github", "cpu", "pill", "Github", "status"]
+            [weather]
+            units = "fahrenheit"
+            [feeds]
+            github = "unused"
+            calendars = ["https://example.invalid/calendar.ics"]
+            clipboard = false
+            [alerts]
+            agents = "all"
+            [search]
+            files = true
+            recent = false
+            [ai]
+            t3 = false
+            codex = false
+        "#,
+        );
+        use Island::*;
+        assert_eq!(cfg.bar.order, [Apps, Cpu, Pill, Status]);
+        assert_eq!(cfg.feeds.calendars, ["https://example.invalid/calendar.ics"]);
+        assert!(!cfg.feeds.clipboard && !cfg.search.recent && !cfg.ai.codex && cfg.ai.orca);
+        assert!(!Config::parse("[ai]\norca = false").ai.orca);
+        let saved = toml::to_string(&cfg).unwrap();
+        for key in ["github", "weather", "agents", "t3 ="] {
+            assert!(!saved.contains(key));
+        }
+    }
+    #[test]
     fn round_trip() {
         let mut c = Config::default();
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
-        c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;

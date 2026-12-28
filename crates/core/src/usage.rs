@@ -3,6 +3,8 @@ use crate::config::{Ai, Number, Seat};
 use crate::date::{Date, DAY};
 use serde_json::Value;
 
+pub mod orca;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
     /// What is limited, when it is not simply everything: a model, a feature.
@@ -12,6 +14,8 @@ pub struct Window {
     /// Unix seconds; 0 when nobody said.
     pub resets_at: i64,
     pub length: i64,
+    /// Orca samples are per window. Other sources keep their existing reset semantics.
+    pub sampled_at: Option<i64>,
 }
 
 /// One account somewhere.
@@ -37,6 +41,36 @@ pub enum Turn {
 }
 const NEARLY: f32 = 90.0;
 
+/// Only compare consecutive, live readings of the same account and time window.
+#[derive(Default)]
+pub struct Readings(std::collections::HashMap<(String, String, i64), Window>);
+
+impl Readings {
+    pub fn clear_codex(&mut self) {
+        self.0.retain(|(id, _, _), _| id != "codex" && !id.starts_with("orca:codex:"));
+    }
+
+    pub fn clear_orca(&mut self) {
+        self.0.retain(|(id, _, _), _| !id.starts_with("orca:"));
+    }
+
+    pub fn update(&mut self, cfg: &Ai, accounts: &[Plan], now: i64) -> Vec<(String, Turn, Window)> {
+        let previous = std::mem::take(&mut self.0);
+        let mut news = Vec::new();
+        for (p, seat) in seats(cfg, accounts, now) {
+            for w in p.active(now).filter(|w| !w.stale(now)) {
+                let key = (p.id.clone(), w.label.clone(), w.length);
+                let before = previous.get(&key).filter(|v| !v.stale(now) && v.current(now).is_some());
+                if let Some(t) = before.and_then(|v| turn(v.used, w.used)).filter(|_| seat != Seat::Hidden) {
+                    news.push((p.name.clone(), t, w.clone()));
+                }
+                self.0.insert(key, w);
+            }
+        }
+        news
+    }
+}
+
 /// What happened between two readings of the same limit, in per cent.
 pub fn turn(was: f32, is: f32) -> Option<Turn> {
     match (was >= NEARLY, is >= NEARLY) {
@@ -47,10 +81,18 @@ pub fn turn(was: f32, is: f32) -> Option<Turn> {
 }
 
 impl Window {
-    /// The window as of `now`: after its reset nothing is used.
-    pub fn current(&self, now: i64) -> Window {
+    pub fn stale(&self, now: i64) -> bool {
+        self.sampled_at.is_some_and(|seen| now.saturating_sub(seen) > 1800)
+    }
+    /// An expired history sample is unknown, never a new zero reading.
+    pub fn current(&self, now: i64) -> Option<Window> {
         let over = self.resets_at > 0 && now >= self.resets_at;
-        Window { used: if over { 0.0 } else { self.used }, ..self.clone() }
+        if let Some(seen) = self.sampled_at {
+            if over || now < seen || now - seen >= self.length {
+                return None;
+            }
+        }
+        Some(Window { used: if over { 0.0 } else { self.used }, ..self.clone() })
     }
     /// How much of its time has gone by, 0–1.
     pub fn gone(&self, now: i64) -> Option<f32> {
@@ -59,10 +101,16 @@ impl Window {
     }
     /// In how many seconds it will be used up, if things go on like this and that is before the reset.
     pub fn runs_out(&self, now: i64) -> Option<i64> {
+        if self.stale(now) || self.current(now).is_none() {
+            return None;
+        }
         let left = self.resets_at - now;
+        if left <= 0 {
+            return None;
+        }
         let gone = self.length - left;
         // The first moments of a window say little about the rest.
-        if left <= 0 || gone <= self.length / 20 || self.used <= 1.0 {
+        if gone <= self.length / 20 || self.used <= 1.0 {
             return None;
         }
         let empty = ((100.0 - self.used) * gone as f32 / self.used) as i64;
@@ -71,12 +119,20 @@ impl Window {
 }
 
 impl Plan {
+    pub fn active(&self, now: i64) -> impl Iterator<Item = Window> + '_ {
+        self.windows.iter().filter_map(move |w| w.current(now))
+    }
+
+    pub fn last_seen(&self, now: i64) -> i64 {
+        self.active(now).filter_map(|w| w.sampled_at).min().unwrap_or(self.seen)
+    }
+
     /// The one number that stands for the whole plan.
     pub fn main(&self, which: Number, now: i64) -> Option<Window> {
         // A limit on everything says more than one on a single model.
-        let whole: Vec<_> = self.windows.iter().filter(|w| w.label.is_empty()).collect();
-        let from = if whole.is_empty() { self.windows.iter().collect() } else { whole };
-        let from = from.into_iter().map(|w| w.current(now));
+        let whole = self.active(now).any(|w| w.label.is_empty());
+        let from = self.active(now).filter(|w| !whole || w.label.is_empty());
+
         match which {
             Number::Fullest => from.max_by(|a, b| a.used.total_cmp(&b.used)),
             Number::Session => from.min_by_key(|w| w.length),
@@ -87,16 +143,17 @@ impl Plan {
 
 /// Where each account is shown. Unless told otherwise, the first account of each of the first three
 /// services is on the bar.
-pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Seat> {
+pub fn seats<'a>(cfg: &Ai, plans: &'a [Plan], now: i64) -> Vec<(&'a Plan, Seat)> {
     let mut makers: Vec<&str> = vec![];
     plans
         .iter()
+        .filter(|p| p.active(now).next().is_some())
         .map(|p| {
             let first = !makers.contains(&p.maker.as_str());
             if first {
                 makers.push(&p.maker);
             }
-            cfg.accounts.get(&p.id).copied().unwrap_or(if first && makers.len() <= 3 { Seat::Bar } else { Seat::Panel })
+            (p, cfg.accounts.get(&p.id).copied().unwrap_or(if first && makers.len() <= 3 { Seat::Bar } else { Seat::Panel }))
         })
         .collect()
 }
@@ -158,7 +215,7 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     let limits = v.get("rate_limits")?;
     let win = |k: &str, length: i64| {
         let w = limits.get(k)?;
-        Some(Window { label: String::new(), used: num(w, &["used_percentage"])? as f32, resets_at: secs(num(w, &["resets_at"])?), length })
+        Some(Window { sampled_at: None, label: String::new(), used: num(w, &["used_percentage"])? as f32, resets_at: secs(num(w, &["resets_at"])?), length })
     };
     let windows: Vec<_> = [win("five_hour", 5 * 3600), win("seven_day", 7 * DAY)].into_iter().flatten().collect();
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
@@ -192,7 +249,7 @@ pub fn claude_app(json: &str, now: i64) -> Option<Plan> {
     let (seen, last) = v.get("samples")?.as_array()?.iter().filter_map(|s| Some((secs(num(s, &["t"])? / 1000.0), s.get("u")?))).max_by_key(|s| s.0)?;
     let win = |k: &str, length: i64| {
         let used = num(last, &[k])?.clamp(0.0, 100.0) as f32;
-        Some(Window { label: String::new(), used: if now - seen >= length { 0.0 } else { used }, resets_at: 0, length })
+        Some(Window { sampled_at: None, label: String::new(), used: if now - seen >= length { 0.0 } else { used }, resets_at: 0, length })
     };
     let windows: Vec<_> = [win("fh", 5 * 3600), win("sd", 7 * DAY)].into_iter().flatten().collect();
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
@@ -217,64 +274,15 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
             let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
             let long = num(w, &["window_minutes"]).map(|m| length(Some(m))).unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
             let resets_at = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t))).unwrap_or(0);
-            windows.push(Window { label: String::new(), used: num(w, &["used_percent", "usedPercent"])? as f32, resets_at, length: long });
+            windows.push(Window { sampled_at: None, label: String::new(), used: num(w, &["used_percent", "usedPercent"])? as f32, resets_at, length: long });
         }
         (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, spare: 0 })
-    })
-}
-
-/// One of the files in which T3 Code keeps what it knows about a provider.
-pub fn t3(json: &str) -> Option<Plan> {
-    let v: Value = serde_json::from_str(json).ok()?;
-    let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default();
-    if v.get("enabled").and_then(Value::as_bool) == Some(false) {
-        return None;
-    }
-    let limits = v.get("usageLimits")?;
-    let windows: Vec<_> = limits
-        .get("windows")?
-        .as_array()?
-        .iter()
-        .filter_map(|w| {
-            let label = w.get("label").and_then(Value::as_str).unwrap_or_default();
-            Some(Window {
-                label: if ["", "Session", "Weekly", "Monthly", "Overall"].contains(&label) { String::new() } else { label.into() },
-                used: num(w, &["usedPercent"])? as f32,
-                resets_at: w.get("resetsAt").and_then(moment).unwrap_or(0),
-                length: length(num(w, &["windowDurationMins"])),
-            })
-        })
-        .collect();
-    let (driver, instance) = (text("driver"), text("instanceId"));
-    let maker = match driver {
-        "claudeAgent" => "Claude".into(),
-        "opencode" => "OpenCode".into(),
-        d => crate::i18n::capital(d),
-    };
-    let id = match instance {
-        "claudeAgent" => "claude",
-        "" => driver,
-        i => i,
-    };
-    if windows.is_empty() || id.is_empty() {
-        return None;
-    }
-    Some(Plan {
-        id: id.into(),
-        name: if text("displayName").is_empty() { maker.clone() } else { text("displayName").into() },
-        maker,
-        windows,
-        seen: limits.get("checkedAt").and_then(moment).unwrap_or(0),
-        spare: limits.pointer("/resetCredits/availableCount").and_then(Value::as_u64).unwrap_or(0) as u32,
     })
 }
 
 /// Numbers somebody writes down for us: one account, a list of them, or `{"accounts": […]}`.
 /// `{"name": "…", "windows": [{"label": "…", "used": 42, "of": 100, "resets_at": …, "minutes": 10080}]}`
 pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
-    if let Some(p) = t3(json) {
-        return vec![p];
-    }
     let Ok(v) = serde_json::from_str::<Value>(json) else { return vec![] };
     let list = match v.get("accounts").unwrap_or(&v) {
         Value::Array(a) => a.clone(),
@@ -285,6 +293,7 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
         let one = |w: &Value| {
             let of = num(w, &["of"]).filter(|o| *o > 0.0).unwrap_or(100.0);
             Some(Window {
+                sampled_at: None,
                 label: w.get("label").and_then(Value::as_str).unwrap_or_default().into(),
                 used: (num(w, &["used"])? / of * 100.0).clamp(0.0, 100.0) as f32,
                 resets_at: w.get("resets_at").and_then(moment).unwrap_or(0),
@@ -302,7 +311,7 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
 mod tests {
     use super::*;
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
-        Window { label: String::new(), used, resets_at, length }
+        Window { sampled_at: None, label: String::new(), used, resets_at, length }
     }
     #[test]
     fn reads_claude() {
@@ -379,26 +388,11 @@ mod tests {
         let newest = newest_codex(&files, None, |file| Some(file.as_ref()?.as_bytes().to_vec())).unwrap();
         assert_eq!((newest.seen, newest.windows[0].resets_at), (75, 105));
     }
-    const T3: &str = r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"auth":{"x":1},"usageLimits":{"checkedAt":"1970-01-02T00:00:10.500Z","windows":[
-        {"id":"a","kind":"monthly","label":"Other Models","usedPercent":100,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640},
-        {"id":"t","kind":"monthly","label":"Overall","usedPercent":66.6,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640}],"resetCredits":{"availableCount":2}}}"#;
-    #[test]
-    fn reads_t3_code() {
-        let p = t3(T3).unwrap();
-        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen, p.spare), ("cursor_work", "Work", "Cursor", DAY + 10, 2));
-        assert_eq!(p.windows[1], win(66.6, 2 * DAY + 3600, 44640 * 60));
-        assert_eq!(p.main(Number::Fullest, 0).unwrap().used, 66.6, "one model being used up is not the whole plan");
-        assert_eq!(t3(r#"{"driver":"claudeAgent","instanceId":"claudeAgent","usageLimits":{"windows":[{"label":"Weekly","usedPercent":3}]}}"#).unwrap().id, "claude");
-        for bad in ["", "[]", "{}", r#"{"driver":"x","usageLimits":{"windows":[],"unavailable":{}}}"#, &T3.replace("true", "false")] {
-            assert_eq!(t3(bad), None, "{bad}");
-        }
-    }
     #[test]
     fn reads_what_people_write() {
         let p = own(r#"[{"name":"Budget","windows":[{"label":"Tokens","used":5,"of":20,"resets_at":"1970-01-02","minutes":60}]},{"name":"empty","windows":[]},7]"#, "f", 9);
         assert_eq!((p.len(), p[0].id.as_str(), p[0].windows[0].used, p[0].windows[0].resets_at, p[0].seen), (1, "f#Budget", 25.0, DAY, 9));
         assert_eq!(own(r#"{"accounts":[{"name":"A","windows":[{"used":300}]}]}"#, "f", 0)[0].windows[0].used, 100.0);
-        assert_eq!(own(T3, "f", 0)[0].id, "cursor_work");
         assert!(own("{", "f", 0).is_empty() && own("{}", "f", 0).is_empty());
     }
     #[test]
@@ -417,18 +411,18 @@ mod tests {
     }
     #[test]
     fn one_account_of_each_service_is_on_the_bar() {
-        let p = |id: &str, maker: &str| Plan { id: id.into(), maker: maker.into(), ..Default::default() };
+        let p = |id: &str, maker: &str| Plan { id: id.into(), maker: maker.into(), windows: vec![win(1.0, 0, 1)], ..Default::default() };
         let all = [p("a", "A"), p("a2", "A"), p("b", "B"), p("c", "C"), p("d", "D")];
         let mut cfg = Ai::default();
-        assert_eq!(seats(&cfg, &all), [Seat::Bar, Seat::Panel, Seat::Bar, Seat::Bar, Seat::Panel]);
+        assert_eq!(seats(&cfg, &all, 0).into_iter().map(|(_, s)| s).collect::<Vec<_>>(), [Seat::Bar, Seat::Panel, Seat::Bar, Seat::Bar, Seat::Panel]);
         cfg.accounts = [("a".to_string(), Seat::Hidden), ("a2".to_string(), Seat::Bar)].into();
-        assert_eq!(seats(&cfg, &all)[..2], [Seat::Hidden, Seat::Bar]);
+        assert_eq!(seats(&cfg, &all, 0).into_iter().map(|(_, s)| s).collect::<Vec<_>>()[..2], [Seat::Hidden, Seat::Bar]);
     }
     #[test]
     fn predicts() {
         let w = win(80.0, 18000, 18000);
         assert!(w.runs_out(9000).is_some_and(|s| (s - 2250).abs() < 3));
-        assert_eq!((w.current(18000).used, win(80.0, 0, 0).current(5).used), (0.0, 80.0));
+        assert_eq!((w.current(18000).unwrap().used, win(80.0, 0, 0).current(5).unwrap().used), (0.0, 80.0));
         assert_eq!((w.gone(9000), w.gone(-1), w.gone(18000)), (Some(0.5), None, None));
         assert_eq!((win(30.0, 7 * DAY, 7 * DAY).runs_out(5 * DAY), win(9.0, 18000, 18000).runs_out(10), win(50.0, 0, 0).runs_out(5)), (None, None, None));
     }
@@ -438,7 +432,7 @@ mod tests {
         let latest = r#"{"payload":{"rate_limits":{"primary":{"used_percent":91,"window_minutes":300,"resets_at":null},"secondary":{"used_percent":53,"window_minutes":10080,"resets_at":900}}}}"#;
         let plan = codex(&format!("{older}\n{latest}"), 100).unwrap();
         assert_eq!(plan.windows, [win(91.0, 0, 18000), win(53.0, 900, 7 * DAY)]);
-        assert_eq!(plan.windows[0].current(1000).used, 91.0);
+        assert_eq!(plan.windows[0].current(1000).unwrap().used, 91.0);
         assert_eq!(plan.windows[0].runs_out(100), None);
     }
     #[test]

@@ -392,9 +392,8 @@ START0, TYPE0, ENTER = b(20), b(22), b(25)
 SW0, GO, FULL = b(28), b(32.45), b(33.65)
 HR = [PCX - 228, 222, 456, 796]
 HCUT = [0, 78, 201, 263, 308, 360, 407, 453, 505, 545, 612, 654, 694, 737, 796]
-SR = [PCX - 320, 1018 - 604.8, 640, 604.8]
-QR = [PCX - 400, 1018 - 428, 800, 428]
-SCUT = [0, 74, 108, 196, 236, 286, 318, 402, 496, 604.8]
+SR = [PCX - 320, 1018 - 544.8, 640, 544.8]
+SCUT = [0, 14, 48, 136, 176, 226, 258, 342, 436, 544.8]
 WR = [PCX - 511, 520 - 254, 1022, 508.5]
 cx = Track(PCX)
 cy = (
@@ -571,14 +570,13 @@ def main(s, t):
         slices(s, m, 'violet', 'home', HR[0], HR[1], t, HOME0 + 0.06, HCUT, out=HOME1)
         pill_front = True
         MAIN.content(s, m, t, th, only=['pill'])
-    # -- Start and the search in it
+    # -- Start launcher
     if START0 <= t < ENTER + 0.4:
         p, _ = spring(15, 0.76, 0, 0, 1, t - START0)
         q, _ = spring(18, 0.80, 0, 0, 1, t - START0)
-        k, _ = spring(16, 0.80, 0, 0, 1, t - TYPE0) if t > TYPE0 else (0, 0)
         org = layout(pw(t))['apps']
         org = [org[0] + 8, CY - 15, 44, 30]
-        tgt = [lerp(a, z_, k) for a, z_ in zip(SR, QR)]
+        tgt = SR
         R = goo(org, tgt, p, q)
         a = ramp(t, START0, START0 + 0.05)
         if t > ENTER:
@@ -598,7 +596,7 @@ def main(s, t):
             sweep=lerp(PCX - 800, PCX + 1300, ramp(t, START0 + 0.12, START0 + 0.95)),
             clear=0.1,
         )
-        if t < TYPE0 + 0.12:
+        if t < ENTER + 0.12:
             slices(
                 s,
                 m,
@@ -611,38 +609,9 @@ def main(s, t):
                 SCUT,
                 step=0.030,
                 frm='top',
-                out=TYPE0,
+                out=ENTER,
                 cols=[(2, 18, 100.67, 5), (6, 18, 100.67, 6), (7, 18, 100.67, 2)],
             )
-        if t >= TYPE0:
-            txt = 'timer 10'
-            n = int(clamp((t - TYPE0) / (BT * 3 / 9) + 1, 1, 8))
-            o = 1 - ramp(t, ENTER, ENTER + 0.07)
-            i_ = ramp(t, TYPE0, TYPE0 + 0.12)
-            name = 'search:' + txt[:n]
-            ox, oy = PCX - 400, 1018 - lerp(604.8, 428, k)
-            v_ = v[name]
-            rr = v_['ring']
-            ap = ramp(t, TYPE0 + 0.06, TYPE0 + 0.2) * o
-            hit = 1 + 0.8 * pulse(t, ENTER - 0.02, 0.05, 0.1)
-            s.line(m, (ox + rr[0], oy + rr[1], rr[2], rr[3]), rr[4], 0, (0, 0, 0, 0), fill=(1, 1, 1, 0.105 * ap * hit))
-            tn = TYPE0 + (n - 1) * (BT * 3 / 9)
-            ch = ramp(t, tn, tn + 0.09) if n <= 2 else 1.0
-            if ch < 1 and n > 1:
-                layer(s, m, 'violet', 'search:' + txt[: n - 1], ox, oy, i_ * o * (1 - ch), cell=(0, 74, 800, 300))
-            layer(s, m, 'violet', name, ox, oy, i_ * o, cell=(0, 0, 800, 74))
-            layer(s, m, 'violet', name, ox, oy, i_ * o * ch, cell=(0, 74, 800, v_['at'][3] - 74))
-            car = v_['caret']
-            cxx = ox + car[0] + s_type(t)
-            s.line(
-                m,
-                (ox + car[0] - lerp(9, 0, ramp(t, tn, tn + 0.07, ease_out)) if n > 1 else ox + car[0], oy + car[1], 1.8, car[3]),
-                0.9,
-                0,
-                (0, 0, 0, 0),
-                fill=(*VIO, o * i_),
-            )
-            s.light(m, ox + car[0], oy + 42, 46, VIO, 0.26 * o * pulse(t, tn, 0.02, 0.09))
         if t > ENTER:
             MAIN.content(s, m, t, th, only=['pill'])
     # -- the windows
@@ -719,12 +688,8 @@ def main(s, t):
     )
     phrase(s, ['One', 'click,'], t, b(16) + 0.06, HOME1 - 0.05, 548, 82, x=346)
     phrase(s, ['your', 'whole', 'day.'], t, b(17), HOME1 - 0.05, 548, 82, x=1574, each=[b(17), b(17) + 0.07, b(17) + 0.14])
-    phrase(s, ['Type', 'what', 'you', 'mean.'], t, TYPE0 + 0.05, ENTER - 0.02, 170, 88)
+    phrase(s, ['Your', 'apps', 'at', 'hand.'], t, TYPE0 + 0.05, ENTER - 0.02, 170, 88)
     phrase(s, ['Every', 'window,', 'live.'], t, b(28) + 0.12, GO - 0.05, 138, 88, each=[b(28) + 0.1, b(28) + 0.17, b(29)])
-
-
-def s_type(t):
-    return 0
 
 
 px2 = Track(PCX + 330).tween(b(4.6), b(1.3), 1096, smooth).tween(b(5.9), b(0.75), 1390, smooth).tween(b(6.65), b(0.6), PCX + 20, smooth)
@@ -910,7 +875,7 @@ def colours(s, t, name):
     for i, (n, x, w, h, zz, cuts) in enumerate(
         (
             ('home', 196, 456, 796, 26, HCUT),
-            ('start', 678, 640, 604.8, 0, SCUT),
+            ('start', 678, 640, 544.8, 0, SCUT),
             ('quick', 1344, 384, 460, 60, [0, 84, 158, 206, 254, 330, 404, 460]),
         )
     ):

@@ -1,11 +1,9 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
-use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
-use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
@@ -36,7 +34,6 @@ pub enum What {
     Switcher,
     Quick(Quick),
     Widget(Island),
-    Weather,
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -101,13 +98,10 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
-    Search,
     Todo,
     Agenda,
     Timer,
     WifiPassword,
-    Town,
-    Github,
     Calendar,
     /// A file or address with limits.
     Limits,
@@ -191,8 +185,6 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
-    /// Show a thread of T3 Code.
-    Agent(String),
     NoteDismiss(u32),
     NotesClear,
     CopyCode,
@@ -202,7 +194,6 @@ pub enum Act {
     Field(Field),
     Submit(Field),
     Slide(Slide),
-    Result(usize),
     Session(Session),
     Wifi(bool),
     RefreshWifi,
@@ -222,7 +213,6 @@ pub enum Act {
     Url(String),
     Reveal(String),
     Copy(String),
-    Town(Town),
     Set(Change),
     Autostart(bool),
     Claude(Claude),
@@ -239,18 +229,6 @@ pub enum IconRef {
     Glyph(char),
     App(String),
     File(String),
-}
-
-#[derive(Clone)]
-pub struct Hit {
-    pub title: String,
-    pub sub: String,
-    pub icon: IconRef,
-    pub act: Act,
-    pub kind: &'static str,
-    /// Further things to do: glyph, name, action.
-    pub more: Vec<(char, &'static str, Act)>,
-    pub score: i32,
 }
 
 #[derive(Clone, Debug)]
@@ -278,8 +256,6 @@ pub struct Toast {
 pub enum To {
     /// Whoever sent it.
     Sender,
-    /// A thread of T3 Code.
-    Thread(String),
     Update,
 }
 
@@ -332,8 +308,6 @@ pub struct Shot {
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
-    /// Agents that wait or work, when there is nothing else to tell.
-    Agents,
     Volume,
     Toast,
     Shot,
@@ -391,15 +365,11 @@ pub struct State {
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
-    /// The threads of T3 Code, once they are known.
-    pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
-    pub weather: Option<Weather>,
-    pub towns: Vec<Town>,
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
@@ -407,7 +377,6 @@ pub struct State {
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
-    pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
@@ -420,11 +389,10 @@ pub struct State {
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
-    pub results: Vec<Hit>,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
     pub sort: Sort,
-    /// Which of them, in search, in that list and in the switcher.
+    /// Selected item in the clipboard list or window switcher.
     pub selected: usize,
     pub screen_day: i64,
     pub wifi_ask: Option<String>,
@@ -453,7 +421,6 @@ impl State {
             names: Default::default(),
             active: 0,
             attention: Default::default(),
-            agents: None,
             tasks: vec![],
             order: vec![],
             taskbar_pins: vec![],
@@ -483,8 +450,6 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
-            weather: None,
-            towns: vec![],
             events: vec![],
             own: vec![],
             todos: vec![],
@@ -492,7 +457,6 @@ impl State {
             screen: Default::default(),
             accounts: vec![],
             found: Default::default(),
-            github: vec![],
             update: Update::default(),
             wallpaper: None,
             wallpapers: vec![],
@@ -503,7 +467,6 @@ impl State {
             month: false,
             drafts: Default::default(),
             field: None,
-            results: vec![],
             clips: vec![],
             sort: Sort::All,
             selected: 0,
@@ -610,31 +573,15 @@ impl State {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
-        } else if !self.busy_agents().is_empty() {
-            Pill::Agents
         } else if self.track.is_some() {
             Pill::Media
         } else {
             Pill::Idle
         }
     }
-    /// T3 Code, if it is installed.
-    pub fn t3(&self) -> Option<&os::apps::App> {
-        self.apps.iter().find(|a| a.name.starts_with("T3 Code"))
-    }
-    /// The agents that wait for the user, or else those at work, if that is of interest.
-    pub fn busy_agents(&self) -> Vec<&Agent> {
-        let all = || self.agents.iter().flatten();
-        let waiting: Vec<_> = all().filter(|a| a.phase.waits()).collect();
-        if waiting.is_empty() && self.cfg.alerts.agents == Agents::All {
-            all().filter(|a| a.phase == Phase::Working).collect()
-        } else {
-            waiting
-        }
-    }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
-        t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
+        t.windows.iter().any(|w| self.attention.contains(w))
     }
     /// The first event starting within the hour, own ones included.
     fn next_event(&self) -> Option<(i64, &str)> {

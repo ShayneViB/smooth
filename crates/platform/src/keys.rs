@@ -19,7 +19,6 @@ pub enum Key {
     /// Win+N: the notifications in the home panel.
     Notifications,
     Tray,
-    Search,
     /// Win+V: what was copied.
     Clips,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
@@ -278,8 +277,6 @@ impl Machine {
                     0x41 if !self.shift => Some(Key::Quick),
                     0x42 if !self.shift => Some(Key::Tray),
                     0x4E if on.notes && !self.shift => Some(Key::Notifications),
-                    // Win+Shift+S is a screenshot and stays with Windows.
-                    0x53 | 0x51 if !self.shift => Some(Key::Search),
                     _ => None,
                 };
                 if let Some(k) = k {
@@ -449,6 +446,16 @@ mod tests {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (LWIN, true), (LWIN, false)]);
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
         assert!(v.iter().all(|v| !v.swallow));
+    }
+    #[test]
+    fn search_shortcuts_pass_through_without_opening_start() {
+        for win in [LWIN, VK_RWIN.0] {
+            for key in [VK_S.0, VK_Q.0] {
+                let mut m = Machine::default();
+                let out = run(&mut m, &ALL, &[(win, true), (key, true), (key, false), (win, false)]);
+                assert!(out.iter().all(|v| !v.swallow && v.key.is_none()));
+            }
+        }
     }
     #[test]
     fn windows_shortcuts_stay_with_windows() {
