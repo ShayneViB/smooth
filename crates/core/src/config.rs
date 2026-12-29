@@ -715,10 +715,24 @@ impl Config {
     pub fn parse(text: &str) -> Config {
         let Ok(mut t) = text.parse::<toml::Table>() else { return Config::default() };
         // Drop retired items even when they were the only item in a zone.
-        for (section, key, retired) in [("bar", "order", "github"), ("bar", "left", "github"), ("bar", "right", "github"), ("status", "hidden", "weather")] {
-            if let Some(list) = t.get_mut(section).and_then(|v| v.get_mut(key)).and_then(toml::Value::as_array_mut) {
+        fn retire(section: &mut toml::Value, key: &str, retired: &str) {
+            if let Some(list) = section.get_mut(key).and_then(toml::Value::as_array_mut) {
                 list.retain(|item| !item.as_str().is_some_and(|s| s.eq_ignore_ascii_case(retired)));
             }
+        }
+        if let Some(bar) = t.get_mut("bar") {
+            for zone in ["order", "left", "right"] {
+                retire(bar, zone, "github");
+            }
+            // An unknown island inside a display override would discard that display's other preferences.
+            if let Some(screens) = bar.get_mut("screens").and_then(toml::Value::as_table_mut) {
+                for screen in screens.values_mut() {
+                    retire(screen, "without", "github");
+                }
+            }
+        }
+        if let Some(status) = t.get_mut("status") {
+            retire(status, "hidden", "weather");
         }
         fn section<T: for<'a> Deserialize<'a> + Default + Serialize>(t: &toml::Table, k: &str) -> T {
             let Some(v) = t.get(k) else { return T::default() };
@@ -902,12 +916,14 @@ mod tests {
 
     #[test]
     fn retired_settings_leave_other_choices_intact() {
-        let cfg = Config::parse(
-            r#"
+        let old = r#"
             [bar]
             order = ["apps", "github", "cpu", "pill", "Github", "status"]
             left = ["GitHub", "disk"]
             right = ["github", "memory"]
+            [bar.screens.desk]
+            hide = "always"
+            without = ["cpu", "GitHub", "disk"]
             [status]
             hidden = ["weather", "sound"]
             [weather]
@@ -924,9 +940,13 @@ mod tests {
             [ai]
             t3 = false
             codex = false
-        "#,
-        );
+        "#;
+        let cfg = Config::parse(old);
+        assert_eq!(Config::changed(old).as_ref(), Some(&cfg));
+        assert_eq!(Config::given(old).as_ref(), Some(&cfg));
         use Island::*;
+        assert_eq!(cfg.bar.screens["desk"].without, [Cpu, Disk]);
+        assert_eq!(cfg.bar.screens["desk"].hide, Some(Hide::Always));
         assert_eq!(cfg.bar.order, [Apps, Cpu, Pill, Status]);
         assert_eq!(cfg.bar.left, [Disk]);
         assert_eq!(cfg.bar.right, [Memory]);

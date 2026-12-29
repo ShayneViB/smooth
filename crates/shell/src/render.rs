@@ -79,8 +79,8 @@ pub fn run(args: &[String]) -> Result<()> {
             st.track = None;
             st.events.clear();
             st.own.clear();
-            if st.wallpaper.is_none() {
-                st.cfg.bar.order.retain(|i| *i != Island::Wallpaper);
+            if st.desktops.is_empty() {
+                st.cfg.bar.put(Island::Wallpaper, None);
             }
         }
         let Some(list) = pick(&mut st, name) else {
