@@ -72,7 +72,9 @@ pub fn other_layout(query: &str) -> Option<String> {
     const RU: &str = "ёйцукенгшщзхъфывапролджэбюячсмитьЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭБЮЯЧСМИТЬ";
     let mut typed = query.chars().filter(|c| c.is_alphabetic());
     let latin = typed.next()?.is_ascii();
-    if typed.next().is_none() || query.contains(['/', '\\', '@']) || as_url(query).is_some() {
+    // Leave paths, addresses and dotted names alone without interpreting them as links.
+    let dotted = query.split_once('.').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty());
+    if typed.next().is_none() || query.contains(['/', '\\', '@', ':']) || dotted {
         return None;
     }
     let (from, to) = if latin { (EN, RU) } else { (RU, EN) };
