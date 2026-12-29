@@ -176,6 +176,30 @@ mod tests {
     }
 
     #[test]
+    fn only_the_last_of_equal_timestamps_can_keep_codex_active() {
+        let expired = one(KEY, 300, json!([[100, 12, 800], [100, 90, 200], [99, 70, 900]]), 200);
+        assert!(expired.is_empty());
+        assert!(needs_native_codex(true, &expired));
+        let active = one(KEY, 300, json!([[100, 90, 200], [100, 12, 800]]), 200);
+        assert!(!needs_native_codex(true, &active));
+        assert_eq!(active[0].windows[0].used, 12.0);
+    }
+
+    #[test]
+    fn email_and_metadata_never_become_plan_names_or_keys() {
+        let source = json!({"version":1,"series":{
+            "local|codex|demo@example.invalid|weekly":{"windowMinutes":10080,"points":[[80,1,300]],"displayName":"private-label"},
+            "local|WorkBuddy|demo|weekly":{"windowMinutes":10080,"points":[[80,1,300]]},
+            "local|MAGPIE|demo|weekly":{"windowMinutes":10080,"points":[[80,1,300]]}
+        }});
+        let plans = plans(&source.to_string(), 100);
+        assert_eq!(plans.len(), 1);
+        assert!(plans[0].id.strip_prefix("orca:codex:").is_some_and(|s| s.len() == 16 && s.bytes().all(|c| c.is_ascii_hexdigit())));
+        let visible = format!("{plans:?}");
+        assert!(!visible.contains("demo") && !visible.contains('@') && !visible.contains("private-label"));
+    }
+
+    #[test]
     fn ignores_malformed_remote_and_oversized_history() {
         for text in ["", "{", "null", "[]", "{}", r#"{"version":2,"series":{"local|codex|a|session":{"windowMinutes":300,"points":[[10,15,null]]}}}"#] {
             assert!(plans(text, 100).is_empty());

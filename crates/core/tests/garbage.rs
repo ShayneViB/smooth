@@ -90,6 +90,7 @@ fn plan_limits() {
         usage::own(t, "file", 0).into_iter().for_each(look)
     });
     feed(&[r#"<toast><visual><image placement="appLogoOverride" hint-crop="circle" src="file:///C%3A/a%C4%85.png"/></visual></toast>"#], |t| drop(smooth_core::toast::face(t)));
+    feed(&[r#"<toast><visual><text>a</text><text placement="attribution">www.a.example</text></visual></toast>"#], |t| drop((smooth_core::toast::lines(t, &[]), smooth_core::toast::source(t, &[]))));
     feed(&[r#"<toast activationType="protocol" launch="ms-settings:a&amp;b"><visual/></toast>"#], |t| drop(smooth_core::toast::link(t)));
     feed(
         &[
@@ -102,10 +103,24 @@ fn plan_limits() {
 #[test]
 fn typed_text() {
     let today = Date::new(2026, 12, 24);
-    feed(&["Dentist at 3 pm tomorrow", "Dentysta jutro o 15:30", "Obiad w czwartek 12.00", "1h 30m"], |t| {
-        let _ = (quickadd::parse(t, today, today), quickadd::duration(t));
-    });
-    feed(&["2*(3+4)^2/sqrt(2)", "15% of 80", "-2^-3^2", "1,234.5+1,00,000"], |t| drop((calc::eval(t, false).map(calc::show), calc::eval(t, true))));
+    i18n::set_typed(&["ja", "ko", "vi", "es", "fr"].map(String::from));
+    feed(
+        &[
+            "Dentist at 3 pm tomorrow",
+            "Dentysta jutro o 15:30",
+            "Obiad w czwartek 12.00",
+            "1h 30m",
+            "Dentist on Tuesday, the 5th of January 2027",
+            "Trip 2027-05-05",
+            "2028年1月5日に歯医者",
+            "1월 5일 오후 3시",
+            "Nha sĩ ngày 5 tháng 1 năm 2028",
+            "5 de enero",
+        ],
+        |t| {
+            let _ = (quickadd::parse(t, today, today), quickadd::duration(t));
+        },
+    );
     feed(&["Your code is 482 913", "Kod: 4829-13, ważny 5 minut", "G-482913 is your verification code"], |t| drop(codes::find(t)));
     feed(&["yt lo fi", "github.com/x?a=b", "wiki Łódź"], |t| {
         let _ = (search::score(t, "Visual Studio Code"), search::score("code", t));
@@ -113,7 +128,7 @@ fn typed_text() {
     let text = toml_of(&config::Config::default());
     feed(&[&text], |t| {
         let c = config::Config::parse(t);
-        assert!(c.bar.order.contains(&config::Island::Apps) && (0.3..=0.95).contains(&c.look.tint));
+        assert!(c.bar.zone(config::Island::Apps).is_some() && (0.3..=0.95).contains(&c.look.tint));
     });
 }
 

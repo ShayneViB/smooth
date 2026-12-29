@@ -15,12 +15,11 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 
 ## What it does
 
-**The bar** has one island per thing: apps, date, memory, processor, disks, network, AI plan limits,
-screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
-previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
-screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
-while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
-sides.
+**The bar** has one island per thing: apps, date, memory, processor, disks, network, AI plan limits, screen time, wallpaper. Drag islands and apps to reorder them, within the middle of the bar or to one of its
+ends, or put them all on one strip of glass from side to side. Icons grow under the pointer, windows show live previews
+that can be dragged to where the window should go, a program that wants you turns amber. It appears on every screen, at
+the bottom or at the top. It can hide by itself, always or only while a window reaches it: touch the edge of the screen
+and it comes out from under the pointer, spreading to both sides.
 
 Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
@@ -56,8 +55,14 @@ quiet until little is left. A click shows how much of every limit is left, when 
 this pace. Smooth reads local Orca usage history by default. It skips native Codex session scanning while Orca has valid Codex readings.
 The Claude app, Claude Code, Codex and [custom sources](#limits-from-anywhere) remain available. Orca samples older than 30 minutes are marked in the panel and excluded from forecasts and alerts. Expired windows disappear until new readings arrive.
 
-**Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
-mode, colour picker, night light, and the icons other programs keep in the notification area.
+**Quick settings** hold Wi-Fi, Bluetooth with the batteries of your devices, sound output, a volume for every app, brightness
+(external monitors too), power mode, colour picker, night light, and the icons other programs keep in the notification area.
+The tiles can be chosen and put in order under *Settings → Quick settings*, where more of them wait: dark mode, airplane mode,
+hotspot, VPN, battery saver and muting the microphones.
+
+**The language of the keyboard** stands next to them as soon as you have more than one: a click opens the list, the wheel
+goes to the next. The clock can have seconds and other dates, the batteries of your Bluetooth devices can be small rings, and what
+you do not need can be hidden, all under *Settings → Islands*.
 
 ![Upstream light theme preview](docs/images/light.jpg)
 
@@ -78,9 +83,11 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | <kbd>Win</kbd>+<kbd>B</kbd> | focus the first notification-area icon in quick settings. Use the arrows to choose one and <kbd>Shift</kbd>+<kbd>F10</kbd> or the Menu key to open its menu |
 | <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it without pasting, <kbd>Ctrl</kbd>+<kbd>P</kbd> keeps it, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> shows only pictures, texts or files |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
-| middle click on an app | new window by default. Turn on *Settings → Bar → Apps → Middle-click to close an app* to close all its windows instead |
+| middle click on an app | new window by default. Turn on *Settings → Apps and windows → Middle-click to close an app* to close all its windows instead |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
+| drag a file onto an app and wait | its window comes forward, or its windows to choose from |
 | right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
+| <kbd>Shift</kbd>+*Restart* | restart into the recovery options of Windows |
 
 Each of these can be handed back to Windows in the settings.
 
@@ -88,14 +95,22 @@ Turn on *Settings → Bar → Floating panels* to open Start, quick settings and
 If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
 
 To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
-whether each shows all open apps or only those with a window on that screen.
+whether each shows all open apps or only those with a window on that screen. With several monitors, *Settings for* at the top of the pages *Bar*
+and *Islands* chooses one of them: whether it has a bar, when that hides, and which islands are left out there.
 
-Turn on *Settings → Bar → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
+Turn on *Settings → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
 Click it to show the desktop and click again to bring your windows back. Drag it along the bar to move it.
 
+If an open window is missing from the bar and Alt+Tab, look under *Settings → Bar → Always show*. Apps that ask to be left out are listed
+there, and so are overlays that let clicks through. Switch one on to see its windows.
+
 To keep a notification-area icon on the bar, open quick settings and choose *Pin icons* beside *In the background*.
-You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
+You can also use *Settings → Islands → Tray icons*. Pinned icons appear together while their apps are running.
 Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
+
+If a message shows twice, as a banner of Windows and in the pill, choose one of them under *Settings → Notifications*. To keep the pill,
+click *Open settings* beside *Windows shows its own banners too* and turn off the banners of that app, but leave its notifications in the
+notification center on: Smooth reads them there. To keep the banner, turn off *Show in the pill*.
 
 ## Your taskbar always comes back
 
@@ -109,7 +124,8 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest). It is one file:
+Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest), or `smooth-arm64.exe` for a PC with
+an ARM processor. It is one file:
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -117,13 +133,16 @@ smooth.exe              the real thing
 smooth.exe --install    copies it to your programs, with a shortcut
 ```
 
+The last one is also a button under *Settings → General* while Smooth is not installed.
+
 The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
 Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
-`%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand. They are only deleted if you say so.
+`%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
+*Settings → Privacy* writes the settings into a file for another PC, and reads them from one.
 
-Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
+Needs Windows 11, on x64 or ARM64. So far it has run on one build of Windows, 26300.
 
 **Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
 it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
@@ -182,12 +201,13 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 ## Known limits
 
 - Virtual desktops and Win+Tab stay with Windows.
-- Night light and casting have no public interface, so those tiles open the page Windows has for them.
-- While a program that runs as administrator is in front, Windows keeps its keys from normal programs, so the Windows key and
-  Alt+Tab behave as usual there.
+- Night light has no public interface. Its tile switches it as long as Windows writes it down the way it does today, and
+  otherwise opens the page Windows has for it. Casting has none either, so that tile always opens the page.
+- While a program that runs as administrator is in front, Windows keeps its keys from normal programs, and some games do the same. The Start
+  menu of Windows may be seen there for a moment before the one of Smooth takes its place, and Alt+Tab is the one of Windows.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
   battery, laptop brightness, joining a Wi-Fi network.
-- Not tried at all: touch screens, input method editors, games in exclusive full screen, ARM64.
+- Not tried at all: touch screens, input method editors, games in exclusive full screen.
 
 ## The code
 

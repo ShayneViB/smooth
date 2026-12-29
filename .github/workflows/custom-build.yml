@@ -34,7 +34,7 @@ jobs:
           test -n "$version"
           test "$("$exe" --version | tr -d '\r')" = "Smooth $version"
           mkdir -p out/screenshots
-          for scene in bar start widget-ai settings-ai settings-feeds settings-search settings-keys; do
+          for scene in bar start home month quick-all widget-ai settings-ai settings-feeds settings-search settings-keys settings-islands settings-alerts settings-privacy; do
             png="out/screenshots/$scene.png"
             "$exe" --render "$scene" "$png" zh-cn
             test -s "$png"
