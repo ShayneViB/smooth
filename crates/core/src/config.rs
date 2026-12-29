@@ -726,7 +726,7 @@ impl Config {
             }
             // An unknown island inside a display override would discard that display's other preferences.
             if let Some(screens) = bar.get_mut("screens").and_then(toml::Value::as_table_mut) {
-                for screen in screens.values_mut() {
+                for (_, screen) in screens {
                     retire(screen, "without", "github");
                 }
             }
