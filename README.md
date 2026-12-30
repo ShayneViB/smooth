@@ -1,17 +1,22 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+<p align="center"><a href="#customizations-in-this-build">Custom build</a> · <a href="https://github.com/ShayneViB/smooth">This fork</a> · <a href="https://github.com/fursonek/smooth">Upstream</a> · <a href="CHANGELOG.md">Upstream changes</a></p>
 
-![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
+![Upstream dark theme preview: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.6, early.** It runs, and it is careful with your taskbar, but it is young, so expect
+> **This is a custom build of Smooth.** It is based on upstream commit `bbcdaf1` (workspace version 0.6.1, from the
+> 0.7.0 development cycle) and carries personal changes: weather, GitHub activity, Start search and T3 Code are removed;
+> AI plan limits read local Orca usage history by default; plus a few fixes and a custom CI workflow. It does **not**
+> include later upstream 0.7.0 features or the 0.7.1 fixes. See [Customizations in this build](#customizations-in-this-build).
+>
+> **State: 0.6.1 (custom), early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
 
-<p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
+The banner, preview images and `film` come from upstream and may show features this build removes.
 
 ## What it does
 
@@ -45,15 +50,20 @@ closer look and draw on it. If you do nothing, it goes away by itself, and is in
 ![The clipboard list and a screenshot in the pill](docs/images/clipboard.jpg)
 
 **Start** opens with the Windows key or Ctrl+Esc. It shows pinned apps, recent files and the app list.
-Win+S and Win+Q are left to Windows and other launchers. Right-click an app to pin it, run it as administrator, show
-its location or uninstall it.
+There is no search field in Start: <kbd>Win</kbd>+<kbd>S</kbd> and <kbd>Win</kbd>+<kbd>Q</kbd> are left to Windows and other launchers.
+Right-click an app to pin it, run it as administrator, show its location or uninstall it.
 
-**Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
+**Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close. The filter still understands
+the wrong keyboard layout (for example Russian typed on an English layout) and ignores paths and addresses.
 
 **AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
 quiet until little is left. A click shows how much of every limit is left, when it starts over, and whether it will last at
-this pace. Smooth reads local Orca usage history by default. It skips native Codex session scanning while Orca has valid Codex readings.
-The Claude app, Claude Code, Codex and [custom sources](#limits-from-anywhere) remain available. Orca samples older than 30 minutes are marked in the panel and excluded from forecasts and alerts. Expired windows disappear until new readings arrive.
+this pace. Smooth reads local Orca usage history by default: `%APPDATA%\orca\orca-usage-readings.json` (format version 1).
+It groups local series by provider, account and allowance family, keeps only a hashed local identifier for each account,
+and ignores WorkBuddy and Magpie series. Native Codex session scanning is skipped while Orca has a valid Codex reading.
+The Claude app, Claude Code, Codex and [custom sources](#limits-from-anywhere) remain available. Orca samples older than
+30 minutes are marked in the panel and excluded from forecasts and alerts, and a window disappears at its reset or after
+a full window without a new reading.
 
 **Quick settings** hold Wi-Fi, Bluetooth with the batteries of your devices, sound output, a volume for every app, brightness
 (external monitors too), power mode, colour picker, night light, and the icons other programs keep in the notification area.
@@ -112,6 +122,58 @@ If a message shows twice, as a banner of Windows and in the pill, choose one of 
 click *Open settings* beside *Windows shows its own banners too* and turn off the banners of that app, but leave its notifications in the
 notification center on: Smooth reads them there. To keep the banner, turn off *Show in the pill*.
 
+## Customizations in this build
+
+This fork keeps the rest of Smooth as it is upstream (based on `bbcdaf1`) and changes the following. Later upstream
+0.7.0 features and the 0.7.1 fixes are not part of it.
+
+### Removed
+
+- **Weather.** No Open-Meteo town search or forecast, no weather panel or status symbol, no `[weather]` settings, and no
+  `weather` entry in `status.hidden`.
+- **GitHub activity.** No GitHub activity island or panel, no GitHub user name setting. The former *Weather and accounts*
+  settings page is now *Calendar subscriptions* and only manages `.ics` calendars.
+- **Start search.** Start no longer has a search field or results. Calculator, file search, web search engines and
+  shortcuts (`yt`, `gh`, …), the Windows settings/tools index, and search habits are gone. Start still shows pinned apps,
+  recent files and the optional app list, with the app context menu. <kbd>Win</kbd>+<kbd>S</kbd>
+  and <kbd>Win</kbd>+<kbd>Q</kbd> are passed through to Windows. In *Settings*, the *Start and search* page is now *Start*
+  and only has *Show recent files* and *Show all apps*. Clipboard search, the settings filter and Alt+Tab filtering remain;
+  wrong-keyboard-layout matching stays available there, decoupled from the removed web launcher.
+- **T3 Code.** T3 usage reading and T3 agent notifications (in the pill, under *Notifications*) are removed.
+
+### Orca usage history
+
+- AI plan limits read local Orca usage by default (`[ai] orca = true`; the *AI limits* settings page shows **Orca (local)**).
+- Source file: `%APPDATA%\orca\orca-usage-readings.json`, format version 1, at most 2 MiB, at most 128 series of at most
+  400 points each.
+- Only `local|provider|account|bucket` series are used; WorkBuddy and Magpie are skipped. Windows are grouped by provider,
+  account and allowance family; only a hashed local account identifier is kept for seat and alert preferences.
+- A window expires at its reset time or after one full window without a newer reading; expired windows are not shown.
+  Readings older than 30 minutes are marked as stale in the panel and excluded from forecasts and alerts.
+- Native Codex session scanning is skipped while Orca supplies a valid Codex plan. The Claude app, Claude Code and custom
+  files/addresses still work as before.
+- *Settings → AI limits* lists sources under *Where the numbers come from* and shows the remaining accounts under *Placement*.
+
+### Configuration loading and fixes
+
+- Retired settings are dropped when reading `config.toml` instead of invalidating the file: `github` in `bar.order`,
+  `bar.left`, `bar.right` and per-display `bar.screens.<name>.without`; `weather` in `status.hidden`; the `[weather]`
+  section; `[feeds].github`; `[alerts].agents`; `[search].files`; and `[ai].t3`. Other values in the same section and
+  per-display overrides (such as a display's `hide` setting) are preserved.
+- Preview rendering (`--render bar`) only hides the Wallpaper island when no display has a desktop background, so
+  per-screen wallpaper previews are not dropped when the global wallpaper state is empty.
+- Alt+Tab's wrong-layout filter treats paths, addresses, dotted names and `:` as plain text rather than links after the
+  web launcher was removed. Config cleanup iterates the locked TOML crate's mutable table API to stay compatible with the
+  pinned dependency.
+
+### Custom CI
+
+- The workflow [`.github/workflows/custom-build.yml`](.github/workflows/custom-build.yml) runs on pushes to branches
+  matching `ShayneViB/*` and on manual dispatch. It checks `cargo fmt`, `cargo clippy --workspace --all-targets --locked`
+  and `cargo test --workspace --locked`, builds `smooth-shell` in release mode with `--locked`, verifies the `--version`
+  output, renders Simplified Chinese preview screenshots, writes `SHA256SUMS.txt`, and uploads the artifact
+  **`smooth-custom-windows-x64`** (`out/smooth.exe`, `out/SHA256SUMS.txt`, `out/screenshots/*.png`).
+
 ## Your taskbar always comes back
 
 Replacing a part of the system is only acceptable if it can never leave you without one.
@@ -124,8 +186,17 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest), or `smooth-arm64.exe` for a PC with
-an ARM processor. It is one file:
+This fork does not publish its own installers or arm64 build. Get `smooth.exe` from a run of the
+[`Smooth custom build`](https://github.com/ShayneViB/smooth/actions/workflows/custom-build.yml) workflow (artifact
+`smooth-custom-windows-x64`), or build it locally. Only the x64 build is produced by the custom workflow.
+
+To build locally, install [Rust](https://rustup.rs) with `rustfmt` and `clippy`, and the Visual Studio C++ build tools, then:
+
+```
+cargo build --release --locked -p smooth-shell
+```
+
+The program is then `target\release\smooth.exe`. It is one file:
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -135,22 +206,23 @@ smooth.exe --install    copies it to your programs, with a shortcut
 
 The last one is also a button under *Settings → General* while Smooth is not installed.
 
-The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
-Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
+The file is not signed, so Windows may warn about it the first time.
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
 *Settings → Privacy* writes the settings into a file for another PC, and reads them from one.
 
-Needs Windows 11, on x64 or ARM64. So far it has run on one build of Windows, 26300.
+Needs Windows 11 on x64; the custom workflow does not build the upstream ARM64 version. So far it has run on one build of Windows, 26300.
 
-**Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
-it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
-again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
+**Updates:** the updater still points at upstream `fursonek/smooth`. If upstream publishes a newer version, accepting an
+update would replace this custom build with the official upstream build. To stay on the custom build, switch off *Look for
+new versions* under *Settings → About*. Upstream updates behave as before: the pill says when one is available, a click
+shows what is new, and nothing is installed without that click.
 
 ## What it costs
 
-Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
+Upstream release build measurements (the custom build differs only by the changes above), Ryzen 7 9800X3D, Radeon RX
+7900 XTX, Windows 11 build 26300, December 2026:
 
 | | |
 |---|---|
@@ -167,8 +239,8 @@ time at rest comes from reading the load for the islands every two seconds, and 
 ## Privacy
 
 There is no telemetry and no account. One thing is on from the start, and can be switched off under *Settings → About*: a few times a
-day Smooth asks GitHub whether there is a new version. GitHub sees what it sees of every visitor, an address and the name of the program. Everything
-else talks to the network only once you switch it on:
+day Smooth asks GitHub whether there is a new upstream version (`fursonek/smooth`). GitHub sees what it sees of every visitor, an
+address and the name of the program. Everything else talks to the network only once you switch it on:
 
 | | |
 |---|---|
@@ -178,10 +250,12 @@ else talks to the network only once you switch it on:
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
 pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, and
-leaves out what password managers mark as private. AI plan limits come from files Orca, the Claude app and Codex keep on
-your computer and from the status line of Claude Code, which you can connect and disconnect in the settings; Smooth never
-signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
-is only read while the home panel, the pill or login codes need it.
+leaves out what password managers mark as private. AI plan limits come from local Orca usage history
+(`%APPDATA%\orca\orca-usage-readings.json`), files the Claude app and Codex keep on your computer, and the status line of
+Claude Code, which you can connect and disconnect in the settings; Smooth never signs in anywhere for them. Orca account
+names are not kept — only a hashed local identifier for display preferences — and WorkBuddy/Magpie series are ignored. The
+pictures of people in notifications come from the list of notifications Windows keeps, which is only read while the home
+panel, the pill or login codes need it.
 
 ## Limits from anywhere
 
@@ -208,6 +282,9 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
   battery, laptop brightness, joining a Wi-Fi network.
 - Not tried at all: touch screens, input method editors, games in exclusive full screen.
+- Custom-build specific: weather, GitHub activity, Start search/calculator/web shortcuts and T3 Code are intentionally
+  absent; the base is `bbcdaf1` (0.6.1 development snapshot), so later upstream 0.7.0 features and 0.7.1 fixes are not
+  included; only x64 is built by the custom workflow.
 
 ## The code
 
@@ -220,6 +297,10 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 | [`crates/platform`](crates/platform) | windows, sound, media, notifications, network, taskbar |
 | [`crates/shell`](crates/shell) | the program |
 
+Fork-specific pieces: [`crates/core/src/usage/orca.rs`](crates/core/src/usage/orca.rs) parses local Orca usage history,
+[`crates/core/src/config.rs`](crates/core/src/config.rs) retires removed settings, and
+[`.github/workflows/custom-build.yml`](.github/workflows/custom-build.yml) builds the custom artifact.
+
 [docs/DESIGN.md](docs/DESIGN.md) explains how it works and why. [CONTRIBUTING.md](CONTRIBUTING.md) says how to change it.
 The film and the banner above are code too: see [`film`](film).
 
@@ -229,3 +310,4 @@ The program is free software under the [GNU GPL, version 3](LICENSE). `motion`, 
 MIT or Apache 2.0.
 
 Smooth is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.
+Upstream project: [fursonek/smooth](https://github.com/fursonek/smooth). This fork is maintained independently.
